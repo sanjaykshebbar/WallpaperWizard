@@ -31,7 +31,7 @@ configure_discovery_marker() (
   /bin/mv -f "$candidate" "$config" || fail 'Could not apply the discovery marker.'
 )
 
-printf 'WallpaperWizard MacBook setup\n'
+printf 'WallpaperWizard MacBook setup v1.5.0\n'
 printf 'This prepares the MacBook for wallpaper management over SSH.\n'
 
 step 1 'Checking macOS, hardware model, and administrator access'
