@@ -7,3 +7,8 @@ export function windowsSetupCommand(scriptUrl: string, serverHost: string): stri
     firstOctet > 0 && firstOctet !== 127 && firstOctet < 224;
   return isServerIp ? `${command} -ServerAddress '${serverHost}'` : command;
 }
+
+export function macSetupCommand(scriptUrl: string, profileUrl: string): string {
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+  return `curl -fsSL ${quote(scriptUrl)} | sudo bash -s -- --wallpaper-profile ${quote(profileUrl)}`;
+}

@@ -8,7 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTheme, ThemeName } from '../contexts/ThemeContext';
 import { WallpaperService } from '../services/wallpaperService';
 import { DeviceService } from '../services/deviceService';
-import { windowsSetupCommand } from '../shared/setupCommands';
+import { macSetupCommand, windowsSetupCommand } from '../shared/setupCommands';
 import { DEVICE_ADMIN } from '../shared/deviceAccount';
 import { resolveWallpaper, isLive } from '../shared/resolveWallpaper';
 import { Wallpaper, WallpaperScope, Device, NetworkHost, PushSettings, WorkerStatus } from '../types';
@@ -263,11 +263,8 @@ export default function Admin() {
   const lastRun = worker?.lastRun;
   const progress = worker?.progress;
   const scanLabel = progress?.phase === 'lan' ? 'Finding LAN hosts' : 'Checking SSH';
-  // Make the setup commands copy-paste ready: resolve the server's path against the address
-  // the admin reached the dashboard on (the host's LAN IP), leaving an absolute WW_SETUP_BASE_URL as-is.
   const setupScripts = settings?.setupScripts && {
-    windows: new URL(settings.setupScripts.windows, window.location.origin).href,
-    macos: new URL(settings.setupScripts.macos, window.location.origin).href,
+    ...settings.setupScripts,
     serverAddress: settings.setupServerAddress ?? '',
   };
 
@@ -794,8 +791,8 @@ export default function Admin() {
                 </div>
                 <div>
                   <h3 className="font-semibold text-slate-800 mb-1 flex items-center gap-1.5"><Apple className="w-3.5 h-3.5" /> MacBook — Terminal</h3>
-                  {setupScripts && <pre className="bg-slate-900 text-slate-100 rounded-lg p-2.5 text-[10px] overflow-x-auto whitespace-pre-wrap select-all">{`curl -fsSL '${setupScripts.macos}' | sudo bash`}</pre>}
-                  <p className="mt-1">Follow the steps in Terminal if macOS asks you to enable Remote Login.</p>
+                  {setupScripts && <pre className="bg-slate-900 text-slate-100 rounded-lg p-2.5 text-[10px] overflow-x-auto whitespace-pre-wrap select-all">{macSetupCommand(setupScripts.macos, setupScripts.macosProfile)}</pre>}
+                  <p className="mt-1">Follow the Terminal prompts for Remote Login. Setup opens the removable wallpaper test profile. Review and install it in Device Management.</p>
                 </div>
                 {!setupScripts && <p role="status">Loading setup commands…</p>}
                 <p>Save the network ranges, then select <strong>Devices → Scan now</strong>. Verify and approve each device before pushing.</p>

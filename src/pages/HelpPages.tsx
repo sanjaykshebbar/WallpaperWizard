@@ -3,7 +3,7 @@ import { Link, useOutletContext } from 'react-router-dom';
 import { version } from '../../package.json';
 import type { SetupDownloadUrls } from '../types';
 import { DEVICE_ADMIN } from '../shared/deviceAccount';
-import { windowsSetupCommand } from '../shared/setupCommands';
+import { macSetupCommand, windowsSetupCommand } from '../shared/setupCommands';
 
 const link = 'text-blue-600 underline underline-offset-2 hover:no-underline';
 const list = 'list-disc space-y-2 pl-5';
@@ -30,6 +30,9 @@ export function ChangeLog() {
   return (
     <Article>
       <p className="font-medium text-slate-900">Installed version <code>v{version}</code></p>
+      <Section id="version-1-5-1" title="v1.5.1">
+        <p>MacBook setup now verifies and opens the removable wallpaper test profile. Finish installation in Device Management.</p>
+      </Section>
       <Section id="version-1-5-0" title="v1.5.0">
         <ul className={list}>
           <li>Built-in LAN inventory finds hosts before SSH enrollment. Scan progress shows LAN discovery and SSH checks separately.</li>
@@ -85,6 +88,9 @@ export function ScriptChangeLog() {
   return (
     <Article>
       <p>The setup scripts prepare Windows PCs and MacBooks for discovery and wallpaper delivery. Use the current commands in Push Settings when configuring a device.</p>
+      <Section id="script-v1-5-1" title="v1.5.1 · MacBook test profile">
+        <p>After SSH setup, the MacBook script downloads the removable test profile from the setup server, verifies its checksum, and opens it for administrator approval. The terminal reports where to finish the installation.</p>
+      </Section>
       <Section id="script-v1-5-0" title="v1.5.0 · Setup and wallpaper delivery">
         <ul className={list}>
           <li>Windows PowerShell and MacBook Terminal display the setup script version. The dashboard retrieves both scripts from a pinned GitHub revision.</li>
@@ -166,8 +172,9 @@ export function Documentation() {
                 <p className="mt-2">If prompted, enter the WallpaperWizard server’s IPv4 address. Use the address the server connects from when it scans this PC.</p>
                 <h3 className="mt-3 font-semibold text-slate-900">MacBook</h3>
                 <p>Open Terminal and run the setup script with <code>sudo</code>.</p>
-                <pre className={commandBlock}><code>{`curl -fsSL '${setupScripts.macos}' | sudo bash`}</code></pre>
+                <pre className={commandBlock}><code>{macSetupCommand(setupScripts.macos, setupScripts.macosProfile)}</code></pre>
                 <p className="mt-2">If macOS requests Full Disk Access, setup opens the approval pane. Enable Terminal in <strong>Privacy &amp; Security → Full Disk Access</strong>, then quit and reopen Terminal before rerunning setup. You can also enable Remote Login directly in <strong>System Settings → General → Sharing</strong> and rerun setup.</p>
+                <p className="mt-2">When setup opens the verified wallpaper test profile, select it under <strong>System Settings → General → Device Management → Downloaded</strong>, review it, and click <strong>Install</strong>. Authenticate if prompted. Older versions of macOS use <strong>System Preferences → Profiles</strong>. <a className={link} href="https://support.apple.com/en-gb/guide/mac-help/mh35561/mac">Apple’s profile installation guide</a></p>
               </>
             ) : <p role="status">Loading setup commands…</p>}
           </li>

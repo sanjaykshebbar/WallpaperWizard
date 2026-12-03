@@ -4,14 +4,16 @@ import { ipMatchesEntry } from "./ipMatch";
 export const setupPaths = {
   windows: "/setup/windows.ps1",
   macos: "/setup/macos.sh",
+  macosProfile: "/setup/macos-wallpaper-test.mobileconfig",
 };
 
-const scriptRevision = "515588700061047afa5365ae39bf06f81e6253f6";
-const githubSource = `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${scriptRevision}/public`;
+const scriptRevision = "e41b10a9b99e17b06ec322c98e4dfab709bda960";
+const githubSource = `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${scriptRevision}`;
 
 export const setupSourceUrls: SetupDownloadUrls = {
-  windows: githubSource + setupPaths.windows,
-  macos: githubSource + setupPaths.macos,
+  windows: `${githubSource}/public${setupPaths.windows}`,
+  macos: `${githubSource}/public${setupPaths.macos}`,
+  macosProfile: `${githubSource}/tests/fixtures/lock-wallpaper-macos-test.mobileconfig`,
 };
 
 /** Prefer the interface on a configured client network when selecting a setup address. */
@@ -44,5 +46,6 @@ export function setupDownloadUrls(baseUrl?: string): SetupDownloadUrls {
   return {
     windows: url.origin + setupPaths.windows,
     macos: url.origin + setupPaths.macos,
+    macosProfile: url.origin + setupPaths.macosProfile,
   };
 }

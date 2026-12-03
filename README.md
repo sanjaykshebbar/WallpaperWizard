@@ -2,7 +2,7 @@
 
 Self-hosted, **agentless** desktop wallpaper management for an organization's Windows PCs and MacBooks.
 
-**Version 1.5.0** adds built-in LAN inventory, hidden wallpaper folders, and cached image reapplication. About, Change Log, and the setup terminals show the installed version.
+**Version 1.5.1** adds guided installation of the removable MacBook wallpaper test profile. About, Change Log, and the setup terminals show the installed version.
 
 The server uses ping replies and its ARP cache to populate **Network inventory** for the configured IPv4 ranges.
 Inventory shows each host's address, available MAC address and hostname, and an estimated operating system.
@@ -55,8 +55,10 @@ On a MacBook, follow the terminal guidance if macOS requests Full Disk Access. Y
 in Sharing settings and rerun the script with your existing Terminal permissions. Both setup scripts
 print their public discovery marker when setup completes.
 
+The current MacBook setup command also downloads, verifies, and opens the removable wallpaper test profile. Select it in **System Settings → General → Device Management**, then review it and click **Install**. On older versions of macOS, use **System Preferences → Profiles**. [Apple's profile installation guide](https://support.apple.com/en-gb/guide/mac-help/mh35561/mac)
+
 Setup commands prefer the server's IPv4 address on a configured client network. Open the dashboard using an address that the devices can reach. Set `WW_SETUP_BASE_URL` to an alternate origin if your deployment needs one. Use HTTPS for a
-public deployment and route `/setup/windows.ps1` and `/setup/macos.sh` to the WallpaperWizard server.
+public deployment and route `/setup/windows.ps1`, `/setup/macos.sh`, and `/setup/macos-wallpaper-test.mobileconfig` to the WallpaperWizard server.
 
 
 | OS | Enable | Notes |

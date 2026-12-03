@@ -11,7 +11,7 @@ import { bannerOs, hasPinnedKey, isMacBook } from "../src/shared/deviceDiscovery
 import { setupDownloadUrls, setupSourceUrls, pickLanIp } from "../src/shared/setupScripts";
 import { isDeviceAdminUsername } from "../src/shared/deviceAccount";
 import { collectLanHosts, hasWindowsPingReply, parseArpTable, isAppleMac, guessHostOs } from "../src/shared/networkScan";
-import { windowsSetupCommand } from "../src/shared/setupCommands";
+import { macSetupCommand, windowsSetupCommand } from "../src/shared/setupCommands";
 import { version } from "../package.json";
 
 const testHostKey = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "sec1", format: "pem" });
@@ -26,17 +26,36 @@ test("setup commands expose only WallpaperWizard routes", () => {
   assert.deepEqual(setupDownloadUrls(), {
     windows: "/setup/windows.ps1",
     macos: "/setup/macos.sh",
+    macosProfile: "/setup/macos-wallpaper-test.mobileconfig",
   });
   assert.match(setupSourceUrls.windows, /^https:\/\/raw\.githubusercontent\.com\/sanjaykshebbar\/WallpaperWizard\/[a-f0-9]{40}\/public\/setup\/windows\.ps1$/);
   assert.match(setupSourceUrls.macos, /^https:\/\/raw\.githubusercontent\.com\/sanjaykshebbar\/WallpaperWizard\/[a-f0-9]{40}\/public\/setup\/macos\.sh$/);
+  assert.match(setupSourceUrls.macosProfile, /\/WallpaperWizard\/[a-f0-9]{40}\/tests\/fixtures\/lock-wallpaper-macos-test\.mobileconfig$/);
   assert.deepEqual(setupDownloadUrls("https://setup.example.test/"), {
     windows: "https://setup.example.test/setup/windows.ps1",
     macos: "https://setup.example.test/setup/macos.sh",
+    macosProfile: "https://setup.example.test/setup/macos-wallpaper-test.mobileconfig",
   });
   assert.equal(setupDownloadUrls("http://192.0.2.5:3000").macos, "http://192.0.2.5:3000/setup/macos.sh");
   assert.throws(() => setupDownloadUrls("ftp://setup.example.test"), /HTTP or HTTPS origin/);
   assert.throws(() => setupDownloadUrls("https://setup.example.test/path"), /HTTP or HTTPS origin/);
   assert.throws(() => setupDownloadUrls("https://user@setup.example.test"), /HTTP or HTTPS origin/);
+});
+
+test("MacBook setup command passes the test profile URL on the setup server", () => {
+  const urls = setupDownloadUrls("https://setup.example.test");
+  assert.equal(macSetupCommand(urls.macos, urls.macosProfile),
+    "curl -fsSL 'https://setup.example.test/setup/macos.sh' | sudo bash -s -- --wallpaper-profile 'https://setup.example.test/setup/macos-wallpaper-test.mobileconfig'");
+});
+
+test("MacBook setup verifies the removable test profile before opening it", () => {
+  const profile = fs.readFileSync(new URL("fixtures/lock-wallpaper-macos-test.mobileconfig", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const setup = fs.readFileSync(new URL("../public/setup/macos.sh", import.meta.url), "utf8");
+  const hash = createHash("sha256").update(profile).digest("hex");
+  assert.ok(profile.includes("<key>PayloadRemovalDisallowed</key>\n  <false/>"));
+  assert.ok(setup.includes(`profile_sha256='${hash}'`));
+  const verify = setup.indexOf('"$downloaded_sha256" = "$profile_sha256"');
+  assert.ok(verify >= 0 && verify < setup.indexOf('/usr/bin/open "$profile_file"'));
 });
 
 test("setup scripts report the app release version", () => {

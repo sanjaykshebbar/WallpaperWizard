@@ -93,6 +93,7 @@ export interface NetworkHost {
 export interface SetupDownloadUrls {
   windows: string;
   macos: string;
+  macosProfile: string;
 }
 
 /** Network scan + push settings. The device password never leaves the server. */

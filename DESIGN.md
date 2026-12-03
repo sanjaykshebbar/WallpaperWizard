@@ -20,9 +20,9 @@ flowchart LR
 | Express server and worker | Serve the UI and APIs, apply role checks, save settings, scan the configured ranges, resolve assignments, and track push results. |
 | Data directory | Store `db.json`, uploaded images, and the generated encryption key when an external key is unavailable. The Docker deployment mounts this directory at `/app/data`. |
 | Windows PowerShell setup | Check `.\ithelpdesk`, enable OpenSSH, and add the Windows discovery marker. The service restarts when its discovery configuration changes. |
-| MacBook shell setup | Check `ithelpdesk` and the Mac hardware model, enable Remote Login, and add the MacBook discovery marker. Setup can open the Full Disk Access approval pane if macOS requests it. |
+| MacBook shell setup | Check `ithelpdesk` and the Mac hardware model, enable Remote Login, and add the MacBook discovery marker. The dashboard command also opens the verified test profile for approval. Setup can open the Full Disk Access pane if macOS requests it. |
 
-The browser connects to the app's HTTP or HTTPS origin. The default ports are 3000 for the local Node server and 8080 for Docker Compose. For each setup script, the server fetches the pinned revision from the public WallpaperWizard GitHub repository on the first successful request and keeps it in memory. Setup URLs prefer a server interface on the configured client subnet. `WW_SETUP_BASE_URL` supplies an explicit download origin for deployments that use a different address or port. After setup, the server needs outbound TCP 22 to the managed device, and the device's firewall must allow that connection.
+The browser connects to the app's HTTP or HTTPS origin. The default ports are 3000 for the local Node server and 8080 for Docker Compose. The server fetches the setup scripts and Mac test profile from a pinned revision of the public WallpaperWizard GitHub repository and caches each successful download. Setup URLs prefer a server interface on the configured client subnet. `WW_SETUP_BASE_URL` supplies an explicit download origin for deployments that use a different address or port. After setup, the server needs outbound TCP 22 to the managed device, and the device's firewall must allow that connection.
 
 ## Discovery and delivery
 
@@ -58,7 +58,7 @@ The browser connects to the app's HTTP or HTTPS origin. The default ports are 30
 | Host key changed | Verify the device and its new SSH host key through your normal admin process. Discover and approve the new record after confirming its identity. |
 | A push reports authentication or account failure | Verify the password in Push Settings, the local account's administrator rights, and its SSH access. Check Last push on the device row for the failure message. |
 | No image appears after a push | Check the current schedule and assignment. Check Last push and confirm an interactive user is signed in. Use Push to reapply the active assignment. |
-| Setup command cannot reach the server | Open the dashboard through its LAN address or deployment hostname, then copy the current command. If a branded origin is configured, verify that it routes both setup paths to WallpaperWizard. |
+| Setup command cannot reach the server | Open the dashboard through its LAN address or deployment hostname, then copy the current command. If a branded origin is configured, verify that it routes all `/setup/` downloads to WallpaperWizard. |
 | Setup download returns HTTP 502 | Check whether the WallpaperWizard server can reach `raw.githubusercontent.com` over HTTPS, then retry. |
 
 ## Source map
