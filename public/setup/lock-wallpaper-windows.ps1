@@ -1,4 +1,5 @@
-# Description: Lock the desktop wallpaper so only .\ithelpdesk (and root/SYSTEM) can change it.
+# WallpaperWizard v1.5.0 preview. Desktop wallpaper locking is work in progress.
+# Description: Apply the Windows wallpaper-change policy to local user profiles.
 #   Applies the "Prevent changing desktop background" policy to every local user EXCEPT ithelpdesk,
 #   for existing profiles and for any profile created later. Run elevated. Use -Unlock to reverse it.
 # Usage:  powershell -ExecutionPolicy Bypass -File lock-wallpaper-windows.ps1 [-Unlock]
@@ -64,6 +65,6 @@ Write-Host ''
 if ($Unlock) {
     Write-Host 'Done. Any user can change their wallpaper again.' -ForegroundColor Green
 } else {
-    Write-Host 'Done. Only .\ithelpdesk can change the wallpaper; the change takes effect at each user''s next sign-in.' -ForegroundColor Green
+    Write-Host 'Done. The wallpaper-change policy takes effect at each affected user''s next sign-in.' -ForegroundColor Green
     Write-Host 'A local administrator can still override this; keep the Administrators group limited to IT.'
 }

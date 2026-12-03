@@ -24,10 +24,9 @@ export default function AboutModal({ onClose }: { onClose: () => void }) {
           <div className="flex items-start gap-3">
             <Server className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
             <p>
-              <strong className="text-slate-900">How it works.</strong> The server scans the network ranges you
-              configure for Windows PCs and MacBooks that advertise a WallpaperWizard discovery marker over SSH.
-              Once you approve a device, the server signs in with the shared admin account, copies the wallpaper,
-              and applies it for the signed-in user.
+              <strong className="text-slate-900">How it works.</strong> WallpaperWizard inventories the configured
+              network ranges and discovers SSH devices for approval. It signs in as the local ithelpdesk admin
+              on approved Windows PCs and MacBooks, then applies the wallpaper from the user's hidden folder.
             </p>
           </div>
           <div className="flex items-start gap-3">
@@ -41,8 +40,8 @@ export default function AboutModal({ onClose }: { onClose: () => void }) {
           <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-3 flex items-start gap-2">
             <EyeOff className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
             <p className="text-emerald-800">
-              <strong>No telemetry.</strong> All data stays in this container's data volume. The only outside
-              connection is Google Fonts for the dashboard typefaces.
+              <strong>No telemetry.</strong> Dashboard data stays on the server. The server fetches setup scripts
+              from GitHub, and the dashboard uses Google Fonts for typefaces.
             </p>
           </div>
           <div className="flex items-start gap-3">

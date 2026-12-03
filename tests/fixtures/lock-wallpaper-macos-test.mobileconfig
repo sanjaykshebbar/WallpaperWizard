@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  TEST version of public/setup/lock-wallpaper-macos.mobileconfig.
+  WallpaperWizard v1.5.0 preview. TEST version of public/setup/lock-wallpaper-macos.mobileconfig.
   Differences: own identifier/UUIDs (won't clash with the real one), points at the
-  same path the tool pushes to (devicePush.ts MAC_PROFILE_WALLPAPER), and it is REMOVABLE (System Settings > General > Device Management > minus).
+  same home-folder path the tool pushes to (devicePush.ts MAC_PROFILE_WALLPAPER).
+  Manual testing uses System Settings > General > Device Management for removal.
+  macOS does not attach a manually installed profile's removal rights to a named local user.
 -->
 <plist version="1.0">
 <dict>
@@ -23,7 +25,7 @@
       <key>PayloadDisplayName</key>
       <string>Desktop Wallpaper (TEST lock)</string>
       <key>override-picture-path</key>
-      <string>/Library/Desktop Pictures/WallpaperWizard.jpg</string>
+      <string>~/.wallpaper/WallpaperWizard.jpg</string>
     </dict>
   </array>
   <key>PayloadType</key>

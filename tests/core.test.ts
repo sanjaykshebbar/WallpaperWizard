@@ -1,15 +1,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import net from "net";
 import fs from "node:fs";
 import ssh2 from "ssh2";
 import { resolveWallpaper } from "../src/shared/resolveWallpaper";
 import { expandScanRange } from "../src/shared/ipMatch";
-import { probeBanner, fetchHostFingerprint, pushWallpaper, unlockWallpaperStore, lockWallpaperStore, publishProfileWallpaper, MAC_PROFILE_WALLPAPER } from "../devicePush";
+import { probeBanner, fetchHostFingerprint, pushWallpaper, unlockWallpaperStore, lockWallpaperStore, publishProfileWallpaper, MAC_PROFILE_WALLPAPER, windowsApplyScript, macApplyScript } from "../devicePush";
 import { bannerOs, hasPinnedKey, isMacBook } from "../src/shared/deviceDiscovery";
 import { setupDownloadUrls, setupSourceUrls, pickLanIp } from "../src/shared/setupScripts";
-import { parseArpTable, isAppleMac, guessHostOs } from "../src/shared/networkScan";
+import { isDeviceAdminUsername } from "../src/shared/deviceAccount";
+import { collectLanHosts, hasWindowsPingReply, parseArpTable, isAppleMac, guessHostOs } from "../src/shared/networkScan";
+import { windowsSetupCommand } from "../src/shared/setupCommands";
+import { version } from "../package.json";
+
+const testHostKey = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "sec1", format: "pem" });
+
+test("saved device passwords remain valid for the plain and legacy local account names", () => {
+  assert.equal(isDeviceAdminUsername("ithelpdesk"), true);
+  assert.equal(isDeviceAdminUsername(".\\ITHELPDESK"), true);
+  assert.equal(isDeviceAdminUsername("CONTOSO\\ithelpdesk"), false);
+});
 
 test("setup commands expose only WallpaperWizard routes", () => {
   assert.deepEqual(setupDownloadUrls(), {
@@ -28,6 +39,13 @@ test("setup commands expose only WallpaperWizard routes", () => {
   assert.throws(() => setupDownloadUrls("https://user@setup.example.test"), /HTTP or HTTPS origin/);
 });
 
+test("setup scripts report the app release version", () => {
+  const windows = fs.readFileSync(new URL("../public/setup/windows.ps1", import.meta.url), "utf8");
+  const macos = fs.readFileSync(new URL("../public/setup/macos.sh", import.meta.url), "utf8");
+  assert.ok(windows.includes(`WallpaperWizard Windows setup v${version}`));
+  assert.ok(macos.includes(`WallpaperWizard MacBook setup v${version}`));
+});
+
 test("pickLanIp returns the first non-internal IPv4, skipping loopback and IPv6", () => {
   assert.equal(pickLanIp({
     lo0: [{ family: "IPv4", internal: true, address: "127.0.0.1" }],
@@ -36,6 +54,25 @@ test("pickLanIp returns the first non-internal IPv4, skipping loopback and IPv6"
   assert.equal(pickLanIp({ en0: [{ family: 4, internal: false, address: "10.0.0.5" }] }), "10.0.0.5"); // numeric family (older Node)
   assert.equal(pickLanIp({ lo0: [{ family: "IPv4", internal: true, address: "127.0.0.1" }] }), null);
   assert.equal(pickLanIp({}), null);
+});
+
+test("setup prefers the server interface on the configured client subnet", () => {
+  const interfaces = {
+    tailscale: [{ family: "IPv4", internal: false, address: "100.97.198.68", cidr: "100.97.198.68/32" }],
+    ethernet: [{ family: "IPv4", internal: false, address: "10.0.0.8", cidr: "10.0.0.8/24" }],
+    wifi: [{ family: "IPv4", internal: false, address: "10.0.0.9", cidr: "10.0.0.9/24" }]
+  };
+  assert.equal(pickLanIp(interfaces, ["10.0.0.0/24"]), "10.0.0.8");
+  assert.equal(pickLanIp(interfaces, ["10.0.0.6"]), "10.0.0.8");
+});
+
+test("Windows setup passes the LAN server address and prompts when the host is ambiguous", () => {
+  const url = "https://setup.example.test/setup/windows.ps1";
+  const command = "& ([scriptblock]::Create((irm 'https://setup.example.test/setup/windows.ps1')))";
+  assert.equal(windowsSetupCommand(url, "10.0.0.7"), `${command} -ServerAddress '10.0.0.7'`);
+  assert.equal(windowsSetupCommand(url, "localhost"), command);
+  assert.equal(windowsSetupCommand(url, "127.0.0.1"), command);
+  assert.equal(windowsSetupCommand(url, "wizard.example.test"), command);
 });
 
 const wp = (id: string, scope: "org" | "group" | "device", target: string | null, extra: object = {}) => ({
@@ -104,8 +141,29 @@ test("network inventory: ARP parses across OSes, and the OS guess ranks ports > 
   assert.equal(guessHostOs({ mac: "a4:83:e7:11:22:33", openPorts: [], hostname: null }), "macos");
   assert.equal(guessHostOs({ mac: "00:11:22:aa:bb:cc", openPorts: [3389], hostname: null }), "windows");
   assert.equal(guessHostOs({ mac: "00:11:22:aa:bb:cc", openPorts: [], hostname: "DESKTOP-AB12" }), "windows");
-  assert.equal(guessHostOs({ mac: "00:11:22:aa:bb:cc", openPorts: [], hostname: "studio.local" }), "macos");
+  assert.equal(guessHostOs({ mac: "00:11:22:aa:bb:cc", openPorts: [], hostname: "mac-studio.local" }), "macos");
+  assert.equal(guessHostOs({ mac: "00:11:22:aa:bb:cc", openPorts: [], hostname: "printer.local" }), "unknown");
   assert.equal(guessHostOs({ mac: null, openPorts: [], hostname: null }), "unknown");
+});
+
+test("LAN inventory accepts echo replies and usable in-range neighbors without SSH", () => {
+  const ips = ["10.0.0.8", "10.0.0.9", "10.0.0.10", "10.0.0.11", "10.0.0.12"];
+  const pinged = new Set(["10.0.0.8", "10.0.0.9", "10.0.1.8"]);
+  const neighbors = [
+    { ip: "10.0.0.9", mac: "00:11:22:33:44:55" },
+    { ip: "10.0.0.9", mac: "00:11:22:33:44:66" },
+    { ip: "10.0.0.10", mac: "a4:83:e7:11:22:33" },
+    { ip: "10.0.0.11", mac: "ff:ff:ff:ff:ff:ff" },
+    { ip: "10.0.0.12", mac: "00:00:00:00:00:00" },
+    { ip: "10.0.1.11", mac: "00:11:22:33:44:77" }
+  ];
+  assert.deepEqual(collectLanHosts(ips, pinged, neighbors), [
+    { ip: "10.0.0.8", mac: null, evidence: "ping" },
+    { ip: "10.0.0.9", mac: "00:11:22:33:44:55", evidence: "ping" },
+    { ip: "10.0.0.10", mac: "a4:83:e7:11:22:33", evidence: "arp" }
+  ]);
+  assert.equal(hasWindowsPingReply("Reply from 10.0.0.9: bytes=32 time<1ms TTL=128"), true);
+  assert.equal(hasWindowsPingReply("Reply from 10.0.0.7: Destination host unreachable."), false);
 });
 
 test("macOS push unlocks the wallpaper store, then re-locks it root-owned + immutable", () => {
@@ -145,9 +203,8 @@ test("probeBanner reads the full SSH ident line and returns null for closed port
 });
 
 test("host-key pinning: fingerprint is learned without auth, and a mismatched host never receives the password", async () => {
-  const { private: hostKey } = ssh2.utils.generateKeyPairSync("ed25519");
   const passwordsSeen: Array<{ username: string; password: string }> = [];
-  const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
+  const server = new ssh2.Server({ hostKeys: [testHostKey] }, client => {
     client.on("authentication", ctx => {
       if (ctx.method === "password") passwordsSeen.push({ username: ctx.username, password: ctx.password });
       ctx.reject();
@@ -157,7 +214,7 @@ test("host-key pinning: fingerprint is learned without auth, and a mismatched ho
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as net.AddressInfo).port;
 
-  const parsed = ssh2.utils.parseKey(hostKey);
+  const parsed = ssh2.utils.parseKey(testHostKey);
   const digest = createHash("sha256").update((Array.isArray(parsed) ? parsed[0] : parsed as any).getPublicSSH()).digest();
   const expected = { id: digest.toString("hex").slice(0, 32), sha256: `SHA256:${digest.toString("base64").replace(/=+$/, "")}` };
 
@@ -185,7 +242,7 @@ test("host-key pinning: fingerprint is learned without auth, and a mismatched ho
       /authentication/i
     );
     assert.deepEqual(passwordsSeen, [
-      { username: ".\\ithelpdesk", password: "secret" },
+      { username: "ithelpdesk", password: "secret" },
       { username: "ithelpdesk", password: "secret" }
     ], "pinned hosts only receive credentials for the configured local administrator");
   } finally {
@@ -202,10 +259,9 @@ test("unsafe wallpaper file names are refused before connecting", async () => {
 });
 
 test("wallpaper files are untouched when the authenticated session fails the local admin check", async () => {
-  const { private: hostKey } = ssh2.utils.generateKeyPairSync("ed25519");
   let fileSessions = 0;
   let platform: "windows" | "macos" = "windows";
-  const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
+  const server = new ssh2.Server({ hostKeys: [testHostKey] }, client => {
     client.on("authentication", ctx => ctx.method === "password" ? ctx.accept() : ctx.reject());
     client.on("error", () => {});
     client.on("ready", () => client.on("session", accept => {
@@ -244,10 +300,101 @@ test("wallpaper files are untouched when the authenticated session fails the loc
   }
 });
 
-test("macOS push copies the image to the path the wallpaper-lock profile forces", () => {
-  const profile = fs.readFileSync(new URL("../public/setup/lock-wallpaper-macos.mobileconfig", import.meta.url), "utf8");
-  assert.ok(profile.includes(`<string>${MAC_PROFILE_WALLPAPER}</string>`)); // profile and push must agree
-  const s = publishProfileWallpaper("/Users/Shared/WallpaperWizard/wallpaper-abc.png");
-  assert.match(s, /chown root:wheel "\$2"/); // users cannot replace the forced image
-  assert.ok(s.includes(`"/Users/Shared/WallpaperWizard/wallpaper-abc.png" "${MAC_PROFILE_WALLPAPER}"`));
+test("macOS push publishes into the desktop user's hidden folder and profiles use that path", () => {
+  assert.equal(MAC_PROFILE_WALLPAPER, "~/.wallpaper/WallpaperWizard.jpg");
+  for (const file of ["../public/setup/lock-wallpaper-macos.mobileconfig", "fixtures/lock-wallpaper-macos-test.mobileconfig"]) {
+    const profile = fs.readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.ok(profile.includes(`<string>${MAC_PROFILE_WALLPAPER}</string>`));
+  }
+  const s = publishProfileWallpaper("/Users/Shared/WallpaperWizard/wallpaper-abc.png", "a".repeat(64));
+  assert.ok(s.includes('dir="$1/.wallpaper"'));
+  assert.ok(s.includes('-u "$U" /bin/sh'));
+  assert.ok(s.includes('printf "%s\\n" "$dir/$3"'));
+  assert.ok(macApplyScript("/Users/Local User/.wallpaper/wallpaper-abc.png").includes("item 1 of argv"));
+});
+
+test("the Windows logon task copies the wallpaper into a hidden folder in the running user's profile", () => {
+  const script = windowsApplyScript("C:\\ProgramData\\WallpaperWizard\\wallpaper-abc.png", "a".repeat(64));
+  assert.ok(script.includes("Join-Path $env:USERPROFILE '.wallpaper'"));
+  assert.ok(script.includes("[IO.FileAttributes]::Hidden"));
+  assert.ok(script.includes("Copy-Item -LiteralPath"));
+  assert.ok(script.includes("Get-FileHash -LiteralPath $image"));
+  assert.ok(script.includes("SystemParametersInfo(20, 0, $image, 3)"));
+});
+
+test("Windows and macOS reapply matching images and transfer changed images", async () => {
+  const cachedImage = Buffer.from("cached image");
+  const newImage = Buffer.from("new image");
+  const cachedHash = createHash("sha256").update(cachedImage).digest("hex");
+  const ok = ssh2.utils.sftp.STATUS_CODE.OK;
+  let platform: "windows" | "macos" = "windows";
+  const transfers: Buffer[] = [];
+  let applied = 0;
+  const server = new ssh2.Server({ hostKeys: [testHostKey] }, client => {
+    client.on("authentication", ctx => ctx.method === "password" ? ctx.accept() : ctx.reject());
+    client.on("error", () => {});
+    client.on("ready", () => client.on("session", accept => {
+      const session = accept();
+      session.on("sftp", acceptSftp => {
+        const sftp = acceptSftp();
+        sftp.on("OPEN", id => sftp.handle(id, Buffer.from("image")));
+        sftp.on("WRITE", (id, _handle, _offset, bytes) => {
+          transfers.push(Buffer.from(bytes));
+          sftp.status(id, ok);
+        });
+        sftp.on("CLOSE", id => sftp.status(id, ok));
+      });
+      session.on("exec", (accept, _reject, { command }) => {
+        const stream = accept();
+        stream.on("data", () => {});
+        const encoded = command.split("-EncodedCommand ")[1];
+        const script = encoded ? Buffer.from(encoded, "base64").toString("utf16le") : command;
+        let stdout = "";
+        if (script === "hostname") stdout = "test-device";
+        if (script === "uname -s" && platform === "macos") stdout = "Darwin";
+        if (script === "$env:OS" && platform === "windows") stdout = "Windows_NT";
+        if (script.includes("WW_LOCAL_ADMIN")) stdout = "WW_LOCAL_ADMIN";
+        if (script.includes("SPHardwareDataType")) stdout = "MacBook Pro";
+        if (script.includes("Register-ScheduledTask") || script.includes('tell application "System Events"')) {
+          applied++;
+          stdout = "APPLIED:desktop-user";
+        } else if (script.includes("Get-FileHash")) {
+          if (script.includes(cachedHash)) stdout = "wallpaper-cached.jpg";
+        } else if (script.includes("NEEDS_UPLOAD")) {
+          stdout = script.includes(cachedHash) || script.endsWith(" 1")
+            ? "/Users/desktop-user/.wallpaper/WallpaperWizard.jpg"
+            : "NEEDS_UPLOAD";
+        }
+        stream.exit(0);
+        stream.end(stdout);
+      });
+    }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  const realConnect = ssh2.Client.prototype.connect;
+  ssh2.Client.prototype.connect = function (config) { return realConnect.call(this, { ...config, port }); };
+  try {
+    const key = await fetchHostFingerprint("127.0.0.1");
+    assert.ok(key);
+    for (const os of ["windows", "macos"] as const) {
+      platform = os;
+      const result = await pushWallpaper("127.0.0.1", key.sha256, "secret", { name: "wallpaper-test.jpg", data: cachedImage }, os);
+      assert.equal(result.ok, true, result.message);
+      assert.match(result.message, /reapplied/i);
+    }
+    assert.deepEqual(transfers, []);
+    assert.equal(applied, 2);
+    for (const os of ["windows", "macos"] as const) {
+      platform = os;
+      const result = await pushWallpaper("127.0.0.1", key.sha256, "secret", { name: "wallpaper-next.jpg", data: newImage }, os);
+      assert.equal(result.ok, true, result.message);
+      assert.match(result.message, /^Applied wallpaper/);
+    }
+    assert.deepEqual(transfers, [newImage, newImage]);
+    assert.equal(applied, 4);
+  } finally {
+    ssh2.Client.prototype.connect = realConnect;
+    server.close();
+  }
 });

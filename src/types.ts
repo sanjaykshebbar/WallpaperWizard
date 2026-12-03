@@ -80,12 +80,13 @@ export interface Device {
 /** Best-effort OS for a host seen on the network but not reachable over SSH. */
 export type HostOsGuess = 'windows' | 'macos' | 'unknown';
 
-/** A host seen on the LAN (via ARP) that is not an SSH-managed device — inventory only, refreshed each scan. */
+/** A host observed by LAN discovery, refreshed each scan. */
 export interface NetworkHost {
   ip: string;
   mac: string | null;
   hostname: string | null;
   osGuess: HostOsGuess;
+  evidence?: 'ping' | 'arp';
   lastSeen: string;
 }
 
@@ -101,6 +102,7 @@ export interface PushSettings {
   scanRanges: string[];
   intervalMinutes: number;
   setupScripts: SetupDownloadUrls;
+  setupServerAddress: string | null;
   updatedBy?: string | null;
   updatedAt?: string | null;
 }
@@ -108,7 +110,7 @@ export interface PushSettings {
 export interface WorkerStatus {
   running: boolean;
   lastRun: { startedAt: string; finishedAt: string | null; found: number; pushed: number; failed: number; note: string | null } | null;
-  progress: { scanned: number; total: number; found: number } | null; // live during a scan sweep, null otherwise
+  progress: { phase: 'lan' | 'ssh'; scanned: number; total: number; found: number } | null;
 }
 
 export interface TwoFactorFactor {

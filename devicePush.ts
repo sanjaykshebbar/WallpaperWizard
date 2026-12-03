@@ -11,7 +11,7 @@ import net from "net";
 import crypto from "crypto";
 import { Client } from "ssh2";
 import { isMacBook, type ManagedDeviceOs } from "./src/shared/deviceDiscovery";
-import { MAC_DEVICE_ADMIN, WINDOWS_DEVICE_ADMIN } from "./src/shared/deviceAccount";
+import { DEVICE_ADMIN } from "./src/shared/deviceAccount";
 
 const CONNECT_TIMEOUT_MS = 10_000;
 
@@ -139,28 +139,37 @@ const WIN_DIR = "C:\\ProgramData\\WallpaperWizard";
 const MAC_DIR = "/Users/Shared/WallpaperWizard";
 
 const windowsAdminCheck = powershell(`$ErrorActionPreference = 'Stop'
-$local = Get-LocalUser -Name '${MAC_DEVICE_ADMIN}'
+$local = Get-LocalUser -Name '${DEVICE_ADMIN}'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if (-not $local.Enabled -or $identity.User.Value -ne $local.SID.Value -or
     -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }
 Write-Output 'WW_LOCAL_ADMIN'`);
 
-const macAdminCheck = `local_uid=$(/usr/bin/dscl /Local/Default -read /Users/${MAC_DEVICE_ADMIN} UniqueID | /usr/bin/awk '$1 == "UniqueID:" { print $2 }')
+const macAdminCheck = `local_uid=$(/usr/bin/dscl /Local/Default -read /Users/${DEVICE_ADMIN} UniqueID | /usr/bin/awk '$1 == "UniqueID:" { print $2 }')
 [ -n "$local_uid" ] && [ "$local_uid" != 0 ] && [ "$(/usr/bin/id -u)" = "$local_uid" ] &&
-  [ "$(/usr/bin/id -un)" = "${MAC_DEVICE_ADMIN}" ] &&
+  [ "$(/usr/bin/id -un)" = "${DEVICE_ADMIN}" ] &&
   /usr/bin/id -Gn | /usr/bin/grep -qw admin && printf 'WW_LOCAL_ADMIN\\n'`;
 
-export function windowsApplyScript(imagePath: string): string {
+export function windowsApplyScript(imagePath: string, imageHash: string): string {
   // The task runs as whoever is signed in (BUILTIN\Users, S-1-5-32-545), at once and at every logon,
   // because wallpaper is per-user and an SSH session cannot reach the user's desktop directly.
   return `$ErrorActionPreference = 'Stop'
 $setter = '${WIN_DIR}\\set-wallpaper.ps1'
 @'
+$ErrorActionPreference = 'Stop'
+$source = '${imagePath}'
+$folder = Join-Path $env:USERPROFILE '.wallpaper'
+$directory = New-Item -ItemType Directory -Path $folder -Force
+$directory.Attributes = $directory.Attributes -bor [IO.FileAttributes]::Hidden
+$image = Join-Path $folder ([IO.Path]::GetFileName($source))
+if (-not (Test-Path -LiteralPath $image -PathType Leaf) -or (Get-FileHash -LiteralPath $image).Hash -ne '${imageHash}') {
+  Copy-Item -LiteralPath $source -Destination $image -Force
+}
 Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class WWSpi { [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int SystemParametersInfo(int a, int b, string c, int d); }'
 Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value '10'
 Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value '0'
-[WWSpi]::SystemParametersInfo(20, 0, '${imagePath}', 3) | Out-Null
+if ([WWSpi]::SystemParametersInfo(20, 0, $image, 3) -eq 0) { throw 'Could not set the desktop wallpaper.' }
 '@ | Set-Content -Path $setter -Encoding UTF8
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \`"$setter\`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn
@@ -171,23 +180,97 @@ $user = (Get-CimInstance Win32_ComputerSystem).UserName
 if ($user) { "APPLIED:$user" } else { 'PENDING_LOGON' }`;
 }
 
+function windowsCachedWallpaper(imageName: string, imageHash: string): string {
+  return powershell(`$ErrorActionPreference = 'Stop'
+if (Test-Path -LiteralPath '${WIN_DIR}' -PathType Container) {
+  foreach ($file in (Get-ChildItem -LiteralPath '${WIN_DIR}' -File)) {
+    if ($file.Name -ne '${imageName}' -and $file.Name -notlike 'wallpaper-*') { continue }
+    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+    if ((Get-FileHash -LiteralPath $file.FullName).Hash -eq '${imageHash}') {
+      Write-Output $file.Name
+      break
+    }
+  }
+}`);
+}
+
 export function macApplyScript(imagePath: string): string {
   // Wallpaper belongs to the console user; launchctl asuser needs root, hence sudo (password on stdin).
   return `U=$(stat -f %Su /dev/console)
 if [ -z "$U" ] || [ "$U" = root ] || [ "$U" = loginwindow ]; then echo PENDING_LOGON; exit 0; fi
-sudo -S -p '' launchctl asuser "$(id -u "$U")" sudo -u "$U" osascript -e 'tell application "System Events" to tell every desktop to set picture to POSIX file "${imagePath}"' && echo "APPLIED:$U"`;
+sudo -S -p '' launchctl asuser "$(id -u "$U")" sudo -u "$U" osascript -e 'on run argv' -e 'set wallpaperFile to POSIX file (item 1 of argv)' -e 'tell application "System Events" to tell every desktop to set picture to wallpaperFile' -e 'end run' ${shellQuote(imagePath)} && echo "APPLIED:$U"`;
 }
 
-/** Fixed path that public/setup/lock-wallpaper-macos.mobileconfig forces as the wallpaper (override-picture-path). */
-export const MAC_PROFILE_WALLPAPER = "/Library/Desktop Pictures/WallpaperWizard.jpg";
+function shellQuote(value: string): string {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
 
-/**
- * Copies the pushed image to the profile's fixed path (root-owned, so users can't swap it) and restarts the
- * wallpaper agents so a profile-locked Mac shows the new image now. Harmless on Macs without the profile.
- */
-export function publishProfileWallpaper(imagePath: string): string {
-  // ImageIO reads PNG content fine under the .jpg name the profile expects.
-  return `sudo -S -p '' /bin/sh -c '/bin/cp "$1" "$2" && /usr/sbin/chown root:wheel "$2" && /bin/chmod 644 "$2" && { /usr/bin/killall WallpaperAgent Dock 2>/dev/null; true; }' _ "${imagePath}" "${MAC_PROFILE_WALLPAPER}"`;
+/** Home-relative path used by the macOS desktop profile. */
+export const MAC_PROFILE_WALLPAPER = "~/.wallpaper/WallpaperWizard.jpg";
+const LEGACY_MAC_PROFILE_WALLPAPER = "/Library/Desktop Pictures/WallpaperWizard.jpg";
+
+/** Checks and materializes the cached wallpaper as the desktop user. */
+export function publishProfileWallpaper(imagePath: string, imageHash: string, useUpload = false): string {
+  const imageName = imagePath.slice(imagePath.lastIndexOf("/") + 1);
+  const profileName = MAC_PROFILE_WALLPAPER.slice(MAC_PROFILE_WALLPAPER.lastIndexOf("/") + 1);
+  const copy = `set -eu
+dir="$1/.wallpaper"
+version="$dir/$3"
+profile="$dir/$4"
+hash="$5"
+matches() {
+  [ -f "$1" ] && [ "$(/usr/bin/shasum -a 256 < "$1" | /usr/bin/cut -d ' ' -f 1)" = "$hash" ]
+}
+copy_image() {
+  temp=$(/usr/bin/mktemp "$dir/.wallpaper.XXXXXX")
+  trap '/bin/rm -f "$temp"' EXIT
+  /bin/cp "$1" "$temp"
+  /bin/mv -fh "$temp" "$2"
+  trap - EXIT
+}
+if matches "$version"; then
+  if ! matches "$profile"; then copy_image "$version" "$profile"; fi
+elif matches "$profile"; then
+  printf "%s\\n" "$profile"
+  exit 0
+elif [ "$6" = 1 ]; then
+  if ! matches "$2"; then echo 'Uploaded wallpaper checksum differs.' >&2; exit 1; fi
+  /bin/mkdir -p -m 700 "$dir"
+  copy_image "$2" "$version"
+  copy_image "$2" "$profile"
+else
+  echo NEEDS_UPLOAD
+  exit 0
+fi
+printf "%s\\n" "$dir/$3"`;
+  return `U=$(/usr/bin/stat -f %Su /dev/console)
+case "$U" in ""|root|loginwindow) echo PENDING_LOGON; exit 0;; esac
+H=$(/usr/bin/dscl . -read "/Users/$U" NFSHomeDirectory | /usr/bin/sed -n 's/^NFSHomeDirectory: //p')
+case "$H" in /*) ;; *) echo 'Could not resolve the desktop user home folder.' >&2; exit 1;; esac
+sudo -S -p '' -u "$U" /bin/sh -c ${shellQuote(copy)} _ "$H" ${shellQuote(imagePath)} ${shellQuote(imageName)} ${shellQuote(profileName)} ${shellQuote(imageHash)} ${useUpload ? 1 : 0}`;
+}
+
+function refreshMacProfileWallpaper(imagePath: string, imageHash: string): string {
+  // Preserve the previous profile path on Macs that already have that file.
+  const refresh = `
+set -e
+if [ -f "$2" ] && [ ! -L "$2" ] && [ "$(/usr/bin/shasum -a 256 < "$2" | /usr/bin/cut -d ' ' -f 1)" != "$4" ]; then
+  temp=$(/usr/bin/mktemp "\${2%/*}/.wallpaper.XXXXXX")
+  trap '/bin/rm -f "$temp"' EXIT
+  /usr/bin/sudo -u "$3" /bin/cat "$1" > "$temp"
+  if [ "$(/usr/bin/shasum -a 256 < "$temp" | /usr/bin/cut -d ' ' -f 1)" != "$4" ]; then
+    echo 'Cached wallpaper checksum differs.' >&2
+    exit 1
+  fi
+  /usr/sbin/chown root:wheel "$temp"
+  /bin/chmod 644 "$temp"
+  /bin/mv -fh "$temp" "$2"
+  trap - EXIT
+fi
+/usr/bin/killall WallpaperAgent Dock 2>/dev/null || true`;
+  return `U=$(/usr/bin/stat -f %Su /dev/console)
+case "$U" in ""|root|loginwindow) exit 0;; esac
+sudo -S -p '' /bin/sh -c ${shellQuote(refresh)} _ ${shellQuote(imagePath)} ${shellQuote(LEGACY_MAC_PROFILE_WALLPAPER)} "$U" ${shellQuote(imageHash)}`;
 }
 
 // The console user's wallpaper store, across macOS versions. Locking it (root-owned + schg immutable)
@@ -199,7 +282,7 @@ const WALLPAPER_STORES =
 export function unlockWallpaperStore(): string {
   return `U=$(stat -f %Su /dev/console)
 case "$U" in ""|root|loginwindow) exit 0;; esac
-H=$(dscl . -read /Users/"$U" NFSHomeDirectory | awk '{print $2}')
+H=$(dscl . -read /Users/"$U" NFSHomeDirectory | sed -n 's/^NFSHomeDirectory: //p')
 sudo -S -p '' /bin/sh -c 'for f in ${WALLPAPER_STORES}; do [ -e "$f" ] && { /usr/bin/chflags noschg "$f"; /usr/sbin/chown "$2":staff "$f"; /bin/chmod 600 "$f"; }; done' _ "$H" "$U"`;
 }
 
@@ -207,7 +290,7 @@ sudo -S -p '' /bin/sh -c 'for f in ${WALLPAPER_STORES}; do [ -e "$f" ] && { /usr
 export function lockWallpaperStore(): string {
   return `U=$(stat -f %Su /dev/console)
 case "$U" in ""|root|loginwindow) exit 0;; esac
-H=$(dscl . -read /Users/"$U" NFSHomeDirectory | awk '{print $2}')
+H=$(dscl . -read /Users/"$U" NFSHomeDirectory | sed -n 's/^NFSHomeDirectory: //p')
 sudo -S -p '' /bin/sh -c 'for f in ${WALLPAPER_STORES}; do [ -e "$f" ] && { /usr/sbin/chown root:wheel "$f"; /bin/chmod 444 "$f"; /usr/bin/chflags schg "$f"; }; done' _ "$H"`;
 }
 
@@ -231,8 +314,8 @@ export async function pushWallpaper(
   expectedOs: ManagedDeviceOs
 ): Promise<PushResult> {
   if (!/^[a-zA-Z0-9._-]+$/.test(image.name)) throw new Error("Unsafe wallpaper file name.");
-  const username = expectedOs === "windows" ? WINDOWS_DEVICE_ADMIN : MAC_DEVICE_ADMIN;
-  const client = await connect(ip, expectedFp, username, password);
+  const imageHash = crypto.createHash("sha256").update(image.data).digest("hex");
+  const client = await connect(ip, expectedFp, DEVICE_ADMIN, password);
   try {
     const hostname = (await exec(client, "hostname")).stdout.split(/\r?\n/)[0] || null;
     // `uname` exists on macOS; on Windows it fails in both cmd and PowerShell
@@ -245,21 +328,33 @@ export async function pushWallpaper(
 
     const identity = await exec(client, os === "windows" ? windowsAdminCheck : macAdminCheck);
     if (identity.code !== 0 || identity.stdout !== "WW_LOCAL_ADMIN") {
-      return { ok: false, applied: false, os, hostname, message: `Wallpaper changes require the local ${username} administrator account.` };
+      return { ok: false, applied: false, os, hostname, message: `Wallpaper changes require the local ${DEVICE_ADMIN} administrator account.` };
     }
 
     if (os === "windows") {
-      const imagePath = `${WIN_DIR}\\${image.name}`;
-      // Fresh file name per version: Windows and macOS both cache a reused path
-      await exec(client, powershell(`New-Item -ItemType Directory -Force -Path '${WIN_DIR}' | Out-Null; Remove-Item -Path '${WIN_DIR}\\wallpaper-*' -ErrorAction SilentlyContinue`));
-      await upload(client, `/C:/ProgramData/WallpaperWizard/${image.name}`, image.data);
-      const res = await exec(client, powershell(windowsApplyScript(imagePath)));
+      const cached = await exec(client, windowsCachedWallpaper(image.name, imageHash));
+      if (cached.code !== 0) throw new Error(cached.stderr || "Could not check the Windows wallpaper cache.");
+      if (cached.stdout && !/^wallpaper-[a-zA-Z0-9._-]+$/.test(cached.stdout) && cached.stdout !== image.name) {
+        throw new Error("Windows reported an invalid cached wallpaper name.");
+      }
+      const imagePath = `${WIN_DIR}\\${cached.stdout || image.name}`;
+      if (!cached.stdout) {
+        const prepared = await exec(client, powershell(`$ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force -Path '${WIN_DIR}' | Out-Null`));
+        if (prepared.code !== 0) throw new Error(prepared.stderr || "Could not prepare the Windows wallpaper upload.");
+        await upload(client, `/C:/ProgramData/WallpaperWizard/${image.name}`, image.data);
+      }
+      const res = await exec(client, powershell(windowsApplyScript(imagePath, imageHash)));
       if (res.code !== 0 || !/APPLIED|PENDING_LOGON/.test(res.stdout)) {
         return { ok: false, applied: false, os, hostname, message: (res.stderr || res.stdout || `exit code ${res.code}`).slice(0, 300) };
       }
-      return res.stdout.includes("PENDING_LOGON")
-        ? { ok: true, applied: true, os, hostname, message: "No one signed in; applies at next sign-in." }
-        : { ok: true, applied: true, os, hostname, message: `Applied for ${res.stdout.split("APPLIED:")[1]}` };
+      if (!cached.stdout) {
+        await exec(client, powershell(`Get-ChildItem -LiteralPath '${WIN_DIR}' -File -Filter 'wallpaper-*' |
+  Where-Object { $_.Name -ne '${image.name}' } | Remove-Item -ErrorAction SilentlyContinue`)).catch(() => {});
+      }
+      const message = res.stdout.includes("PENDING_LOGON")
+        ? cached.stdout ? "Cached wallpaper will apply at next sign-in." : "Uploaded wallpaper will apply at next sign-in."
+        : `${cached.stdout ? "Reapplied cached wallpaper" : "Applied wallpaper"} for ${res.stdout.split("APPLIED:")[1]}`;
+      return { ok: true, applied: true, os, hostname, message };
     }
 
     if (os === "macos") {
@@ -269,18 +364,37 @@ export async function pushWallpaper(
         return { ok: false, applied: false, os: "other", hostname, message: "Device hardware model is outside the MacBook family." };
       }
       const imagePath = `${MAC_DIR}/${image.name}`;
-      await exec(client, `mkdir -p ${MAC_DIR} && chmod 755 ${MAC_DIR} && rm -f ${MAC_DIR}/wallpaper-*`);
-      await upload(client, imagePath, image.data);
-      await exec(client, `chmod 644 ${imagePath}`);
-      const published = await exec(client, publishProfileWallpaper(imagePath), password + "\n");
+      let published = await exec(client, publishProfileWallpaper(imagePath, imageHash), password + "\n");
+      const needsUpload = published.code === 0 && published.stdout === "NEEDS_UPLOAD";
+      if (needsUpload) {
+        const prepared = await exec(client, `test ! -L ${MAC_DIR} && mkdir -p ${MAC_DIR} && chmod 755 ${MAC_DIR}`);
+        if (prepared.code !== 0) throw new Error(prepared.stderr || "Could not prepare the Mac wallpaper upload.");
+        try {
+          await upload(client, imagePath, image.data);
+          const readable = await exec(client, `chmod 644 ${imagePath}`);
+          if (readable.code !== 0) throw new Error(readable.stderr || "Could not make the uploaded wallpaper readable.");
+          published = await exec(client, publishProfileWallpaper(imagePath, imageHash, true), password + "\n");
+        } finally {
+          await exec(client, `rm -f ${imagePath}`).catch(() => {});
+        }
+      }
       if (published.code !== 0) {
         return { ok: false, applied: false, os, hostname, message: `Could not update ${MAC_PROFILE_WALLPAPER}: ${(published.stderr || `exit code ${published.code}`).slice(0, 200)}` };
       }
+      if (published.stdout === "PENDING_LOGON") {
+        return { ok: true, applied: false, os, hostname, message: "No one signed in; will retry next cycle." };
+      }
+      const desktopImagePath = published.stdout;
+      if (!desktopImagePath.startsWith("/") || ![ `/.wallpaper/${image.name}`, MAC_PROFILE_WALLPAPER.slice(1) ].some(suffix => desktopImagePath.endsWith(suffix))) {
+        throw new Error("The Mac did not report a valid desktop wallpaper path.");
+      }
+      const refreshed = await exec(client, refreshMacProfileWallpaper(desktopImagePath, imageHash), password + "\n");
+      if (refreshed.code !== 0) throw new Error(refreshed.stderr || "Could not refresh the macOS wallpaper profile.");
       // Lock the wallpaper to ithelpdesk/root: unlock the store, apply, then re-lock it (immutable).
       await exec(client, unlockWallpaperStore(), password + "\n");
       let res;
       try {
-        res = await exec(client, macApplyScript(imagePath), password + "\n");
+        res = await exec(client, macApplyScript(desktopImagePath), password + "\n");
       } finally {
         await exec(client, lockWallpaperStore(), password + "\n"); // always leave it locked, even if the apply failed
       }
@@ -291,7 +405,8 @@ export async function pushWallpaper(
       if (res.code !== 0 || !res.stdout.includes("APPLIED")) {
         return { ok: false, applied: false, os, hostname, message: (res.stderr || res.stdout || `exit code ${res.code}`).slice(0, 300) };
       }
-      return { ok: true, applied: true, os, hostname, message: `Applied for ${res.stdout.split("APPLIED:")[1]}` };
+      const action = needsUpload ? "Applied wallpaper" : "Reapplied cached wallpaper";
+      return { ok: true, applied: true, os, hostname, message: `${action} for ${res.stdout.split("APPLIED:")[1]}` };
     }
   } finally {
     client.end();

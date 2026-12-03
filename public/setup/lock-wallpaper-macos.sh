@@ -1,4 +1,5 @@
 #!/bin/bash
+# WallpaperWizard v1.5.0 preview. Desktop wallpaper locking is work in progress.
 # Description: Lock the desktop wallpaper so only root / ithelpdesk can change it.
 #   For every human account EXCEPT ithelpdesk, the wallpaper store is made root-owned and
 #   system-immutable (schg), so the user (and the WindowServer running as them) cannot change it.

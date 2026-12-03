@@ -1,4 +1,4 @@
-import type { HostOsGuess } from "../types";
+import type { HostOsGuess, NetworkHost } from "../types";
 
 /** Normalise a MAC to lowercase colon form with zero-padded octets: "A4-83-E7-1-2-3" -> "a4:83:e7:01:02:03". */
 export function normalizeMac(mac: string): string {
@@ -14,6 +14,27 @@ export function parseArpTable(output: string): Array<{ ip: string; mac: string }
     if (ip && mac) out.push({ ip, mac: normalizeMac(mac) });
   }
   return out;
+}
+
+/** Windows can exit successfully on an ICMP unreachable message. An echo reply includes a TTL. */
+export function hasWindowsPingReply(stdout: string): boolean {
+  return /\bTTL=\d+\b/i.test(stdout);
+}
+
+export function collectLanHosts(ips: string[], pinged: Set<string>, neighbors: ReturnType<typeof parseArpTable>) {
+  const macByIp = new Map<string, string>();
+  for (const { ip, mac } of neighbors) {
+    const groupAddress = (parseInt(mac.slice(0, 2), 16) & 1) !== 0;
+    if (!groupAddress && mac !== "00:00:00:00:00:00" && !macByIp.has(ip)) macByIp.set(ip, mac);
+  }
+
+  const hosts: Array<Pick<NetworkHost, "ip" | "mac" | "evidence">> = [];
+  for (const ip of ips) {
+    const mac = macByIp.get(ip) ?? null;
+    const replied = pinged.has(ip);
+    if (replied || mac) hosts.push({ ip, mac, evidence: replied ? "ping" : "arp" });
+  }
+  return hosts;
 }
 
 // shortcut: a partial list of Apple OUI prefixes — catches many Macs but not all; swap in the full IEEE OUI registry if coverage matters.
@@ -44,6 +65,6 @@ export function guessHostOs(signals: { mac: string | null; openPorts: number[]; 
   if (signals.mac && isAppleMac(signals.mac)) return "macos";
   const h = (signals.hostname || "").toLowerCase();
   if (/^desktop-|^win-|-pc$/.test(h)) return "windows";
-  if (/macbook|imac|mac(mini|pro|studio)|\.local$/.test(h)) return "macos";
+  if (/macbook|imac|mac[- ]?(mini|pro|studio)/.test(h)) return "macos";
   return "unknown";
 }

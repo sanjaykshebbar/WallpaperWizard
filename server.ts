@@ -10,8 +10,8 @@ import { promisify } from "util";
 import { ipIsAllowed, isValidAllowlistEntry, normalizeIp, expandScanRange, MAX_SCAN_HOSTS } from "./src/shared/ipMatch";
 import { resolveWallpaper } from "./src/shared/resolveWallpaper";
 import { bannerOs, hasPinnedKey } from "./src/shared/deviceDiscovery";
-import { parseArpTable, guessHostOs } from "./src/shared/networkScan";
-import { isDeviceAdminUsername, MAC_DEVICE_ADMIN } from "./src/shared/deviceAccount";
+import { collectLanHosts, parseArpTable, guessHostOs, hasWindowsPingReply } from "./src/shared/networkScan";
+import { isDeviceAdminUsername, DEVICE_ADMIN } from "./src/shared/deviceAccount";
 import { setupDownloadUrls, setupPaths, setupSourceUrls, pickLanIp } from "./src/shared/setupScripts";
 import { probeBanner, portOpen, fetchHostFingerprint, pushWallpaper, mapLimit } from "./devicePush";
 import type { Wallpaper, Device, WorkerStatus, NetworkHost } from "./src/types";
@@ -86,7 +86,7 @@ interface DbSchema {
 }
 
 const DEFAULT_PUSH: PushConfig = {
-  username: MAC_DEVICE_ADMIN,
+  username: DEVICE_ADMIN,
   passwordEnc: null,
   scanRanges: [],
   intervalMinutes: 15
@@ -403,9 +403,13 @@ function updateDevice(id: string, fn: (d: Device) => void) {
 
 async function discover(ranges: string[]): Promise<number> {
   const ips = [...new Set(ranges.flatMap(r => expandScanRange(r) || []))].slice(0, MAX_SCAN_HOSTS);
+  const inventory = await scanNetworkHosts(ips);
+  const inventoryDb = readDb();
+  inventoryDb.networkHosts = inventory;
+  writeDb(inventoryDb);
+
   const seen = new Set<string>();
-  const sshIps = new Set<string>();
-  workerStatus.progress = { scanned: 0, total: ips.length, found: 0 };
+  workerStatus.progress = { phase: "ssh", scanned: 0, total: ips.length, found: 0 };
   await mapLimit(ips, 64, async ip => {
    try {
     const banner = await probeBanner(ip, 2500);
@@ -418,7 +422,7 @@ async function discover(ranges: string[]): Promise<number> {
     // Clear the old address when a replacement answers at this IP.
     for (const d of db.devices.filter(d => d.id !== key.id && d.ip === ip)) d.ip = "";
     seen.add(key.id);
-    sshIps.add(ip);
+    db.networkHosts = db.networkHosts.filter(host => host.ip !== ip);
     if (workerStatus.progress) workerStatus.progress.found = seen.size;
     const now = new Date().toISOString();
     if (device) {
@@ -448,37 +452,55 @@ async function discover(ranges: string[]): Promise<number> {
     if (workerStatus.progress) workerStatus.progress.scanned++;
    }
   });
-  // The SSH sweep above makes the OS resolve every live host at layer 2, so the ARP cache now
-  // holds the whole subnet — including firewalled Windows PCs that ignore ping and port probes.
-  const inventory = await scanNetworkHosts(new Set(ips), sshIps);
-  const db = readDb();
-  db.networkHosts = inventory;
-  writeDb(db);
   workerStatus.progress = null;
   return seen.size;
 }
 
-/** Inventory of live hosts that are NOT SSH-managed: read from the ARP cache, with a best-effort OS guess. */
-async function scanNetworkHosts(scannedIps: Set<string>, sshIps: Set<string>): Promise<NetworkHost[]> {
-  let table: Array<{ ip: string; mac: string }>;
+async function scanNetworkHosts(ips: string[]): Promise<NetworkHost[]> {
+  const windows = process.platform === "win32";
+  const pinged = new Set<string>();
+  const progress: NonNullable<WorkerStatus["progress"]> = { phase: "lan", scanned: 0, total: ips.length, found: 0 };
+  workerStatus.progress = progress;
+
+  await mapLimit(ips, 32, async ip => {
+    const args = windows ? ["-n", "1", "-w", "700", ip] : ["-n", "-c", "1", ip];
+    try {
+      const { stdout } = await execFileAsync("ping", args, { timeout: 1400, windowsHide: true });
+      if (!windows || hasWindowsPingReply(stdout)) {
+        pinged.add(ip);
+        progress.found = pinged.size;
+      }
+    } catch {
+      // Probing a local address can populate the ARP cache even if its firewall drops echo requests.
+    } finally {
+      progress.scanned++;
+    }
+  });
+
+  let table: ReturnType<typeof parseArpTable> = [];
   try {
     // Add the sbin dirs: arp lives in /usr/sbin, which is often missing from a service's PATH.
-    const { stdout } = await execFileAsync("arp", [os.platform() === "win32" ? "-a" : "-an"], {
-      env: { ...process.env, PATH: `${process.env.PATH || ""}:/usr/sbin:/sbin` }
+    const { stdout } = await execFileAsync("arp", [windows ? "-a" : "-an"], {
+      env: windows ? process.env : { ...process.env, PATH: `${process.env.PATH || ""}:/usr/sbin:/sbin` },
+      timeout: 3000,
+      windowsHide: true
     });
     table = parseArpTable(stdout);
   } catch {
-    return []; // no arp on this host: skip the inventory rather than fail the scan
+    // Echo replies still identify hosts when arp is unavailable.
   }
-  const byIp = new Map<string, string>();
-  for (const { ip, mac } of table) {
-    if (scannedIps.has(ip) && !sshIps.has(ip) && !byIp.has(ip)) byIp.set(ip, mac);
-  }
+
+  const observations = collectLanHosts(ips, pinged, table);
+  progress.found = observations.length;
   const now = new Date().toISOString();
-  const hosts = await mapLimit([...byIp], 64, async ([ip, mac]): Promise<NetworkHost> => {
-    const openPorts = (await Promise.all([445, 3389].map(async p => (await portOpen(ip, p)) ? p : 0))).filter(Boolean);
-    const hostname = await dns.promises.reverse(ip).then(n => n[0] || null).catch(() => null);
-    return { ip, mac, hostname, osGuess: guessHostOs({ mac, openPorts, hostname }), lastSeen: now };
+  const resolver = new dns.promises.Resolver({ timeout: 1000, tries: 1 });
+  const hosts = await mapLimit(observations, 32, async (host): Promise<NetworkHost> => {
+    const { ip, mac } = host;
+    const [ports, hostname] = await Promise.all([
+      Promise.all([445, 3389].map(async p => (await portOpen(ip, p)) ? p : 0)),
+      resolver.reverse(ip).then(names => names[0] || null).catch(() => null)
+    ]);
+    return { ...host, hostname, osGuess: guessHostOs({ mac, openPorts: ports.filter(Boolean), hostname }), lastSeen: now };
   });
   return hosts.sort((a, b) => a.ip.localeCompare(b.ip, undefined, { numeric: true }));
 }
@@ -581,11 +603,8 @@ function serveSetupScript(source: string): express.RequestHandler {
 async function startServer() {
   const app = express();
   const PORT = 3000;
-  // Default the setup-command host to this machine's LAN IP so the command is copy-paste ready
-  // even when the dashboard is opened on localhost.
-  // shortcut: picks the first non-internal IPv4; set WW_SETUP_BASE_URL on multi-NIC hosts or behind a proxy.
-  const lanIp = pickLanIp(os.networkInterfaces());
-  const setupScripts = setupDownloadUrls(process.env.WW_SETUP_BASE_URL || (lanIp ? `http://${lanIp}:${PORT}` : undefined));
+  const setupBase = process.env.WW_SETUP_BASE_URL;
+  setupDownloadUrls(setupBase); // Validate a configured origin at startup.
 
   // Respect X-Forwarded-For when running behind nginx/Docker ingress so the
   // IP restriction sees the real client address
@@ -1061,7 +1080,7 @@ async function startServer() {
     res.json(db.devices.filter(hasPinnedKey).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)));
   });
 
-  // Live hosts on the subnet that are not SSH-managed — inventory only, so the admin can see every PC/Mac on the network.
+  // LAN observations without a matching SSH response from the latest scan.
   app.get("/api/network-hosts", requireAuth, (_req, res) => {
     res.json(readDb().networkHosts);
   });
@@ -1128,7 +1147,9 @@ async function startServer() {
   app.get("/api/push-settings", requireAuth, (req, res) => {
     const push = readDb().push;
     const { scanRanges, intervalMinutes, updatedBy, updatedAt } = push;
-    res.json({ username: MAC_DEVICE_ADMIN, scanRanges, intervalMinutes, updatedBy, updatedAt, hasPassword: !!devicePassword(push), setupScripts });
+    const setupServerAddress = pickLanIp(os.networkInterfaces(), scanRanges);
+    const setupScripts = setupDownloadUrls(setupBase || (setupServerAddress ? `http://${setupServerAddress}:${PORT}` : undefined));
+    res.json({ username: DEVICE_ADMIN, scanRanges, intervalMinutes, updatedBy, updatedAt, hasPassword: !!devicePassword(push), setupScripts, setupServerAddress });
   });
 
   app.post("/api/push-settings", requireSuperadmin, (req, res) => {
@@ -1153,7 +1174,7 @@ async function startServer() {
     const actor = (req as any).adminUser as UserRecord;
     const passwordChanged = typeof password === "string" && password.length > 0;
     db.push = {
-      username: MAC_DEVICE_ADMIN,
+      username: DEVICE_ADMIN,
       // Empty/missing password keeps the saved one; it is write-only from the dashboard
       passwordEnc: passwordChanged ? encryptSecret(password) : devicePassword(db.push),
       scanRanges: ranges,
@@ -1166,7 +1187,7 @@ async function startServer() {
       for (const d of db.devices) if (d.lastPush && !d.lastPush.ok) d.applied = null;
     }
     logAudit(db, actor, "push.settings", "push", null,
-      `user=${MAC_DEVICE_ADMIN}${passwordChanged ? ", password updated" : ""}; ranges=[${ranges.join(", ") || "none"}]; every ${interval} min`);
+      `user=${DEVICE_ADMIN}${passwordChanged ? ", password updated" : ""}; ranges=[${ranges.join(", ") || "none"}]; every ${interval} min`);
     writeDb(db);
     res.json({ success: true });
   });

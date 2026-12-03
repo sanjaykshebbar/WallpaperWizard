@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  WallpaperWizard — macOS Wallpaper Lock configuration profile.
-  Forces the desktop picture at /Library/Desktop Pictures/WallpaperWizard.jpg and prevents
+  WallpaperWizard v1.5.0 preview — macOS Wallpaper Lock configuration profile.
+  Forces the desktop picture at ~/.wallpaper/WallpaperWizard.jpg and prevents
   users from changing it. Deliver this through your MDM (Jamf, Intune, Kandji, Mosyle, Addigy...)
   as a DEVICE profile. On macOS 11+ a configuration profile cannot be installed silently over
   SSH — it must come from MDM, or be approved by hand in System Settings > Privacy & Security > Profiles.
-  Place the image at the path below on every Mac (WallpaperWizard can push the file); updating that
-  file updates the wallpaper everywhere, and only an administrator can replace it.
+  WallpaperWizard populates this path for the signed-in desktop user during a push.
+  For managed removal, deploy through MDM and limit removal permissions to your helpdesk role.
 -->
 <plist version="1.0">
 <dict>
@@ -27,7 +27,7 @@
       <key>PayloadDisplayName</key>
       <string>Desktop Wallpaper (locked)</string>
       <key>override-picture-path</key>
-      <string>/Library/Desktop Pictures/WallpaperWizard.jpg</string>
+      <string>~/.wallpaper/WallpaperWizard.jpg</string>
     </dict>
   </array>
   <key>PayloadType</key>
@@ -41,7 +41,7 @@
   <key>PayloadDisplayName</key>
   <string>WallpaperWizard — Wallpaper Lock</string>
   <key>PayloadDescription</key>
-  <string>Forces the desktop wallpaper and prevents users from changing it. Only an administrator (via MDM or WallpaperWizard) can update the image.</string>
+  <string>Forces the desktop wallpaper to the WallpaperWizard image in the signed-in user’s home folder.</string>
   <key>PayloadOrganization</key>
   <string>WallpaperWizard</string>
   <key>PayloadScope</key>

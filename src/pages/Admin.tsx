@@ -8,7 +8,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTheme, ThemeName } from '../contexts/ThemeContext';
 import { WallpaperService } from '../services/wallpaperService';
 import { DeviceService } from '../services/deviceService';
-import { MAC_DEVICE_ADMIN, WINDOWS_DEVICE_ADMIN } from '../shared/deviceAccount';
+import { windowsSetupCommand } from '../shared/setupCommands';
+import { DEVICE_ADMIN } from '../shared/deviceAccount';
 import { resolveWallpaper, isLive } from '../shared/resolveWallpaper';
 import { Wallpaper, WallpaperScope, Device, NetworkHost, PushSettings, WorkerStatus } from '../types';
 import InfoTip from '../components/InfoTip';
@@ -260,11 +261,14 @@ export default function Admin() {
 
   const running = !!worker?.running;
   const lastRun = worker?.lastRun;
+  const progress = worker?.progress;
+  const scanLabel = progress?.phase === 'lan' ? 'Finding LAN hosts' : 'Checking SSH';
   // Make the setup commands copy-paste ready: resolve the server's path against the address
   // the admin reached the dashboard on (the host's LAN IP), leaving an absolute WW_SETUP_BASE_URL as-is.
   const setupScripts = settings?.setupScripts && {
     windows: new URL(settings.setupScripts.windows, window.location.origin).href,
     macos: new URL(settings.setupScripts.macos, window.location.origin).href,
+    serverAddress: settings.setupServerAddress ?? '',
   };
 
   const navBtn = (id: Tab, icon: React.ReactNode, label: string, badge?: number) => (
@@ -356,8 +360,8 @@ export default function Admin() {
             }`} id="worker-badge" aria-live="polite">
               {running ? <Loader2 className="w-3 h-3 animate-spin" /> : <span className="w-2 h-2 rounded-full bg-emerald-500" />}
               {running
-                ? worker?.progress
-                  ? `Scanning ${worker.progress.scanned}/${worker.progress.total}${worker.progress.found ? ` · ${worker.progress.found} found` : ''}`
+                ? progress
+                  ? `${scanLabel} ${progress.scanned}/${progress.total}`
                   : 'Scanning / pushing'
                 : lastRun?.finishedAt ? `Last run ${new Date(lastRun.finishedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Idle'}
             </div>
@@ -536,17 +540,17 @@ export default function Admin() {
                   <h2 className="font-bold text-slate-900 text-sm">Discovered devices</h2>
                   <p className="text-[11px] text-slate-500">
                     {devices.filter(managed).length} managed · {devices.filter(d => d.status === 'approved').length} approved · {pending.length} pending
-                    {lastRun?.finishedAt && ` · last run found ${lastRun.found}, pushed ${lastRun.pushed}, failed ${lastRun.failed}`}
+                    {lastRun?.finishedAt && ` · last run found ${lastRun.found} over SSH, pushed ${lastRun.pushed}, failed ${lastRun.failed}`}
                     {lastRun?.note && ` · ${lastRun.note}`}
                   </p>
-                  {running && worker?.progress && (
-                    <div className="mt-2 w-56 max-w-full" aria-live="polite">
+                  {running && progress && (
+                    <div className="mt-2 w-64 max-w-full" aria-live="polite">
                       <div className="flex justify-between text-[10px] text-slate-500 mb-0.5">
-                        <span>Scanning {worker.progress.scanned}/{worker.progress.total}</span>
-                        <span>{worker.progress.found} found</span>
+                        <span>{scanLabel} {progress.scanned}/{progress.total}</span>
+                        <span>{progress.found} found</span>
                       </div>
                       <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                        <div className="h-full bg-blue-500 transition-all" style={{ width: `${worker.progress.total ? Math.round(worker.progress.scanned / worker.progress.total * 100) : 0}%` }} />
+                        <div className="h-full bg-blue-500 transition-all" style={{ width: `${progress.total ? Math.round(progress.scanned / progress.total * 100) : 0}%` }} />
                       </div>
                     </div>
                   )}
@@ -556,7 +560,7 @@ export default function Admin() {
                     <button onClick={approveAll} className={btnSecondary} id="approve-all-btn"><CheckCircle2 className="w-3.5 h-3.5" /> Approve all ({pending.length})</button>
                   )}
                   {isSuperadmin && (
-                    <button onClick={() => runAction(DeviceService.scanNow, 'Scan started. Devices appear here as they are found.')} disabled={running} className={btnSecondary} id="scan-btn">
+                    <button onClick={() => runAction(DeviceService.scanNow, 'Scan started. Check Network inventory for hosts and Discovered devices for SSH enrollment.')} disabled={running} className={btnSecondary} id="scan-btn">
                       <Radar className="w-3.5 h-3.5" /> Scan now
                     </button>
                   )}
@@ -569,9 +573,9 @@ export default function Admin() {
               {devices.length === 0 ? (
                 <div className="py-14 px-6 text-center">
                   <MonitorSmartphone className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                  <h3 className="font-bold text-slate-800 text-sm mb-1">No devices found yet</h3>
+                  <h3 className="font-bold text-slate-800 text-sm mb-1">No SSH devices found yet</h3>
                   <p className="text-xs text-slate-500 max-w-md mx-auto">
-                    Run the current setup command on each Windows PC or MacBook. Save the network ranges in Push Settings, then select Scan now.
+                    Save the network ranges in Push Settings, then select Scan now. Use the setup command to prepare a Windows PC or MacBook for approval.
                   </p>
                 </div>
               ) : (
@@ -684,10 +688,11 @@ export default function Admin() {
               {networkHosts.length > 0 && (
                 <div className="mt-6 bg-white rounded-xl border border-slate-200 overflow-hidden">
                   <div className="px-5 py-3 border-b border-slate-100">
-                    <h3 className="font-bold text-slate-800 text-sm">Other devices on the network</h3>
+                    <h3 className="font-bold text-slate-800 text-sm">Network inventory</h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      {networkHosts.length} host{networkHosts.length === 1 ? '' : 's'} seen on the subnet without SSH — run the setup command on these to manage them. OS is a best-effort guess.
+                      {networkHosts.length} host{networkHosts.length === 1 ? '' : 's'}. Operating systems are estimated. Cached neighbors may be offline.
                     </p>
+                    {isSuperadmin && <button type="button" className="mt-1 text-[11px] font-medium text-blue-700 hover:underline" onClick={() => setTab('settings')}>Open device setup in Push Settings</button>}
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
@@ -697,6 +702,8 @@ export default function Admin() {
                           <th className="px-4 py-2.5 font-bold">Address</th>
                           <th className="px-4 py-2.5 font-bold">Hostname</th>
                           <th className="px-4 py-2.5 font-bold">MAC</th>
+                          <th className="px-4 py-2.5 font-bold">Observed</th>
+                          <th className="px-4 py-2.5 font-bold">Wallpaper setup</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -713,6 +720,11 @@ export default function Admin() {
                             <td className="px-4 py-3 font-mono text-slate-700">{h.ip}</td>
                             <td className="px-4 py-3 text-slate-600">{h.hostname || '—'}</td>
                             <td className="px-4 py-3 font-mono text-slate-400">{h.mac || '—'}</td>
+                            <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
+                              {h.evidence === 'ping' ? 'Ping reply' : 'Neighbor cache'}
+                              <div className="text-[10px] text-slate-500">{fmt(h.lastSeen)}</div>
+                            </td>
+                            <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{h.osGuess === 'unknown' ? 'Verify device type' : 'Setup needed'}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -735,8 +747,7 @@ export default function Admin() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
                     <p className="mb-1 text-[11px] font-semibold text-slate-700">Local accounts</p>
-                    <p className="text-xs text-slate-600">Windows <code>{WINDOWS_DEVICE_ADMIN}</code></p>
-                    <p className="mt-1 text-xs text-slate-600">MacBook <code>{MAC_DEVICE_ADMIN}</code></p>
+                    <p className="text-xs text-slate-600">Windows and MacBook <code>{DEVICE_ADMIN}</code></p>
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1" htmlFor="push-pass">
@@ -778,7 +789,8 @@ export default function Admin() {
                 </div>
                 <div>
                   <h3 className="font-semibold text-slate-800 mb-1 flex items-center gap-1.5"><Monitor className="w-3.5 h-3.5 text-blue-600" /> Windows 10/11 — elevated PowerShell</h3>
-                  {setupScripts && <pre className="bg-slate-900 text-slate-100 rounded-lg p-2.5 text-[10px] overflow-x-auto whitespace-pre-wrap select-all">{`irm '${setupScripts.windows}' | iex`}</pre>}
+                  {setupScripts && <pre className="bg-slate-900 text-slate-100 rounded-lg p-2.5 text-[10px] overflow-x-auto whitespace-pre-wrap select-all">{windowsSetupCommand(setupScripts.windows, setupScripts.serverAddress)}</pre>}
+                  <p className="mt-1">If prompted, enter the WallpaperWizard server’s IPv4 address. Windows setup verifies the SSH banner and adds a firewall rule for that address.</p>
                 </div>
                 <div>
                   <h3 className="font-semibold text-slate-800 mb-1 flex items-center gap-1.5"><Apple className="w-3.5 h-3.5" /> MacBook — Terminal</h3>

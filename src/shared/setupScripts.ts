@@ -1,11 +1,12 @@
 import type { SetupDownloadUrls } from "../types";
+import { ipMatchesEntry } from "./ipMatch";
 
 export const setupPaths = {
   windows: "/setup/windows.ps1",
   macos: "/setup/macos.sh",
 };
 
-const scriptRevision = "f930406ea3bfdb09760237af08945983533dc3a0";
+const scriptRevision = "515588700061047afa5365ae39bf06f81e6253f6";
 const githubSource = `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${scriptRevision}/public`;
 
 export const setupSourceUrls: SetupDownloadUrls = {
@@ -13,16 +14,17 @@ export const setupSourceUrls: SetupDownloadUrls = {
   macos: githubSource + setupPaths.macos,
 };
 
-/** First non-internal IPv4 address from os.networkInterfaces(), or null — the host address devices can reach. */
+/** Prefer the interface on a configured client network when selecting a setup address. */
 export function pickLanIp(
-  interfaces: Record<string, Array<{ family: string | number; internal: boolean; address: string }> | undefined>
+  interfaces: Record<string, Array<{ family: string | number; internal: boolean; address: string; cidr?: string | null }> | undefined>,
+  scanRanges: string[] = []
 ): string | null {
-  for (const iface of Object.values(interfaces)) {
-    for (const info of iface || []) {
-      if (!info.internal && (info.family === "IPv4" || info.family === 4)) return info.address;
-    }
-  }
-  return null;
+  const addresses = Object.values(interfaces).flatMap(iface => iface ?? [])
+    .filter(info => !info.internal && (info.family === "IPv4" || info.family === 4));
+  const lan = addresses.find(({ address, cidr }) => scanRanges.some(range =>
+    ipMatchesEntry(address, range) || (cidr && ipMatchesEntry(range.split("/")[0], cidr))
+  ));
+  return lan?.address ?? addresses[0]?.address ?? null;
 }
 
 export function setupDownloadUrls(baseUrl?: string): SetupDownloadUrls {

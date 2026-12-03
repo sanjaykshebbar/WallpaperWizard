@@ -2,9 +2,11 @@
 
 Self-hosted, **agentless** desktop wallpaper management for an organization's Windows PCs and MacBooks.
 
-The server scans your configured network ranges and lists Windows PCs and MacBooks that advertise the fixed
-WallpaperWizard discovery SHA marker for their platform. After approval, it verifies the device's own SSH
-host fingerprint before signing in to apply the wallpaper.
+**Version 1.5.0** adds built-in LAN inventory, hidden wallpaper folders, and cached image reapplication. About, Change Log, and the setup terminals show the installed version.
+
+The server uses ping replies and its ARP cache to populate **Network inventory** for the configured IPv4 ranges.
+Inventory shows each host's address, available MAC address and hostname, and an estimated operating system.
+SSH discovery records each device's host fingerprint for approval. Wallpaper pushes verify that fingerprint before signing in.
 
 - **Targeting:** everyone, a group (e.g. `Sales`, `Lobby`), or a single device, with optional start/end schedule.
   The most specific match wins: device > group > everyone; ties go to the most recently edited wallpaper.
@@ -29,8 +31,7 @@ Open `http://<server>:8080`, create the superadmin account, then:
 4. **Wallpapers** → upload a JPG/PNG and choose who gets it.
 
 Open **Documentation** for the setup guide, **Change Log** for app history, or **Script Change Log** for setup script history. The repository also includes [architecture and troubleshooting](DESIGN.md).
-After upgrading to 1.3.0, rerun the current setup command on your existing devices before scanning.
-Matching host keys preserve saved names, groups, and approvals.
+Matching host keys preserve saved names, groups, and approvals across upgrades. Run the current setup command when enrolling a device or repairing access to its SSH service.
 
 All state lives in the `wallpaperwizard-data` volume (`/app/data`: `db.json`, `uploads/`, `secret.key`).
 Set `WW_SECRET_KEY` (any long random string) in `docker-compose.yml` to keep the password encryption key out of
@@ -47,22 +48,30 @@ Windows command in an elevated PowerShell and the MacBook command with sudo in T
 fetches the scripts from a pinned revision of the public `WallpaperWizard` GitHub repository. The server
 needs HTTPS access to `raw.githubusercontent.com`.
 
+The Windows script uses the server’s IPv4 address for its TCP 22 firewall rule and checks the live SSH
+banner. If prompted, enter the IPv4 address that the WallpaperWizard server connects from.
+
 On a MacBook, follow the terminal guidance if macOS requests Full Disk Access. You can enable Remote Login
 in Sharing settings and rerun the script with your existing Terminal permissions. Both setup scripts
 print their public discovery marker when setup completes.
 
-Setup commands use the dashboard origin by default. Open the dashboard using an address that the devices
-can reach. Set `WW_SETUP_BASE_URL` to an alternate origin if your deployment needs one. Use HTTPS for a
+Setup commands prefer the server's IPv4 address on a configured client network. Open the dashboard using an address that the devices can reach. Set `WW_SETUP_BASE_URL` to an alternate origin if your deployment needs one. Use HTTPS for a
 public deployment and route `/setup/windows.ps1` and `/setup/macos.sh` to the WallpaperWizard server.
 
 
 | OS | Enable | Notes |
 |----|--------|-------|
-| Windows 10/11 | OpenSSH Server: `Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0`, `Set-Service sshd -StartupType Automatic`, `Start-Service sshd` (or deploy via GPO/Intune) | The wallpaper is applied through a scheduled task `WallpaperWizard` that runs as the signed-in user, now and at every logon. Files live in `C:\ProgramData\WallpaperWizard`. |
-| MacBook | System Settings → General → Sharing → **Remote Login**, allowing the admin account | Applied with `osascript` as the console user. The first push may show a one-time "allow System Events" prompt. If nobody is signed in, it retries next cycle. Files live in `/Users/Shared/WallpaperWizard`. |
+| Windows 10/11 | OpenSSH Server with TCP 22 reachable from WallpaperWizard | The `WallpaperWizard` task applies from `%USERPROFILE%\.wallpaper`. The shared cache and task script live in `C:\ProgramData\WallpaperWizard`. |
+| MacBook | System Settings → General → Sharing → **Remote Login**, allowing the admin account | Applies from `~/.wallpaper` through System Events. Approve the macOS Automation prompt if it appears. If nobody is signed in, the worker retries on the next cycle. |
 
-WallpaperWizard pushes use the local administrator account `ithelpdesk` on macOS and `.\ithelpdesk` on Windows.
-The setup commands check the account and its administrator privileges before configuring discovery.
+WallpaperWizard signs in as the local administrator `ithelpdesk` on Windows and macOS.
+
+The setup commands check the local account and its administrator privileges before configuring discovery. **Push** reapplies the current assignment. It uploads the image when the client has no copy with a matching SHA-256 checksum.
+
+## Wallpaper locks (work in progress)
+
+- **macOS payload.** The [wallpaper profile](public/setup/lock-wallpaper-macos.mobileconfig) and [removable test profile](tests/fixtures/lock-wallpaper-macos-test.mobileconfig) point to `~/.wallpaper/WallpaperWizard.jpg`. Replace an older profile with the matching updated file, then push to populate the new path. To restrict removal to helpdesk, deploy through MDM and configure the helpdesk role there. [Apple profile management](https://support.apple.com/guide/deployment/intro-to-device-management-depc0aadd3fe/web)
+- **Windows policy.** The [experimental lock script](public/setup/lock-wallpaper-windows.ps1) applies **Prevent changing desktop background** to local user profiles and the default profile, with an exception for `ithelpdesk`. `-Unlock` clears the setting. Managed enforcement also needs the **Desktop Wallpaper** policy. [Microsoft policy documentation](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-controlpaneldisplay#cpl_personalization_nodesktopbackgroundui)
 
 ## Develop
 

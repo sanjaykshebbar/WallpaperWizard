@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { version } from '../../package.json';
 import type { SetupDownloadUrls } from '../types';
-import { MAC_DEVICE_ADMIN, WINDOWS_DEVICE_ADMIN } from '../shared/deviceAccount';
+import { DEVICE_ADMIN } from '../shared/deviceAccount';
+import { windowsSetupCommand } from '../shared/setupCommands';
 
 const link = 'text-blue-600 underline underline-offset-2 hover:no-underline';
 const list = 'list-disc space-y-2 pl-5';
@@ -29,6 +30,19 @@ export function ChangeLog() {
   return (
     <Article>
       <p className="font-medium text-slate-900">Installed version <code>v{version}</code></p>
+      <Section id="version-1-5-0" title="v1.5.0">
+        <ul className={list}>
+          <li>Built-in LAN inventory finds hosts before SSH enrollment. Scan progress shows LAN discovery and SSH checks separately.</li>
+          <li>Setup commands prefer the server interface on the configured client subnet. Windows and macOS pushes use the local <code>{DEVICE_ADMIN}</code> username and the password in Push Settings.</li>
+          <li>Both platforms apply wallpaper from the signed-in user's hidden <code>.wallpaper</code> folder.</li>
+          <li>Repeat pushes verify the cached image by SHA-256 and reapply matching content. New, missing, or changed files are uploaded and applied.</li>
+          <li>The macOS wallpaper payload and Windows wallpaper-lock setting are documented as work in progress.</li>
+        </ul>
+        <Link className={link} to="/admin/script-changelog">Read the script changes</Link>
+      </Section>
+      <Section id="version-1-4-3" title="v1.4.3">
+        <p>Windows setup verifies the live SSH marker and creates an inbound TCP 22 rule scoped to the WallpaperWizard server’s IPv4 address.</p>
+      </Section>
       <Section id="version-1-4-2" title="v1.4.2">
         <p>The server fetches a pinned setup script from the public WallpaperWizard GitHub repository. The dashboard displays the server’s download links.</p>
       </Section>
@@ -71,10 +85,21 @@ export function ScriptChangeLog() {
   return (
     <Article>
       <p>The setup scripts prepare Windows PCs and MacBooks for discovery and wallpaper delivery. Use the current commands in Push Settings when configuring a device.</p>
+      <Section id="script-v1-5-0" title="v1.5.0 · Setup and wallpaper delivery">
+        <ul className={list}>
+          <li>Windows PowerShell and MacBook Terminal display the setup script version. The dashboard retrieves both scripts from a pinned GitHub revision.</li>
+          <li>Windows commands use the server address selected for the scan ranges. The setup script checks the SSH listener and configures the firewall rule for that address.</li>
+          <li>The Windows logon task and macOS push create the desktop user's hidden <code>.wallpaper</code> folder as needed. A matching cached image is reused on repeat pushes.</li>
+        </ul>
+        <Link className={link} to="/admin/documentation">Read about the experimental wallpaper locks</Link>
+      </Section>
+      <Section id="script-v1-4-3" title="v1.4.3 · Windows discovery connectivity">
+        <p>The Windows script checks the live SSH banner before reporting success. Its dedicated TCP 22 rule permits the WallpaperWizard server’s IPv4 address on the active Windows network profile, including Public.</p>
+      </Section>
       <Section id="script-v1-4" title="v1.4.0 · Local administrator checks">
         <ul className={list}>
-          <li>The Windows script checks that <code>{WINDOWS_DEVICE_ADMIN}</code> exists, is enabled, and belongs to the local Administrators group.</li>
-          <li>The MacBook script checks that <code>{MAC_DEVICE_ADMIN}</code> is a local administrator and reminds you to allow it in Remote Login settings.</li>
+          <li>The Windows script checks that <code>{DEVICE_ADMIN}</code> exists, is enabled, and belongs to the local Administrators group.</li>
+          <li>The MacBook script checks that <code>{DEVICE_ADMIN}</code> is a local administrator and reminds you to allow it in Remote Login settings.</li>
         </ul>
       </Section>
       <Section id="script-v1-3" title="v1.3.0 · Discovery markers">
@@ -95,12 +120,13 @@ export function ScriptChangeLog() {
 }
 
 export function Documentation() {
-  const setupScripts = useOutletContext<SetupDownloadUrls | undefined>();
+  const setupScripts = useOutletContext<(SetupDownloadUrls & { serverAddress: string }) | undefined>();
   const sections = [
     ['how-it-works', 'How WallpaperWizard works'],
     ['setup-devices', 'Set up Windows PCs and MacBooks'],
     ['discover-devices', 'Discover and approve devices'],
     ['assign-wallpapers', 'Assign and schedule wallpapers'],
+    ['wallpaper-lock-preview', 'Wallpaper locks (work in progress)'],
     ['manage-access', 'Manage access and server data'],
     ['troubleshoot', 'Troubleshoot discovery and pushes']
   ];
@@ -116,17 +142,19 @@ export function Documentation() {
       </nav>
 
       <Section id="how-it-works" title="How WallpaperWizard works">
-        <p>The server checks TCP port 22 in your configured network ranges. The setup scripts give Windows PCs and MacBooks a distinct public SHA marker in their SSH banner. WallpaperWizard recognizes those markers before signing in and saves each device’s individual SSH host key.</p>
+        <p>For quicker discovery, run the <a className={link} href="#setup-devices">Windows or MacBook setup script</a> on each client before selecting <strong>Devices → Scan now</strong>. Add the client addresses or subnets in <strong>Push Settings</strong>. Setup enables SSH so WallpaperWizard can find the clients in those ranges and list them under <strong>Discovered devices</strong> for approval.</p>
+        <p>The server first checks the configured IPv4 ranges for ping replies and reads its local network neighbor cache. Network inventory shows the IP, hostname and MAC address when available, and the likely operating system. Cached entries can include devices that have since gone offline.</p>
+        <p>The server then checks TCP port 22 for SSH enrollment and saves each responding device’s public SSH host key before authenticating.</p>
         <p>For an approved device with an applicable wallpaper, the server checks the full host key before authenticating, then verifies the operating system and checks MacBook hardware before uploading. It uses the local device admin account from Push Settings.</p>
         <ul className={list}>
-          <li><strong>Windows</strong> uses a scheduled task to set the wallpaper for the signed-in user and reapply it at sign-in.</li>
-          <li><strong>MacBook</strong> applies the wallpaper to the active desktop session and retries on a later cycle when nobody is signed in.</li>
+          <li><strong>Windows</strong> uses a scheduled task to apply wallpaper from the hidden <code>%USERPROFILE%\.wallpaper</code> folder, both during the current session and at sign-in.</li>
+          <li><strong>MacBook</strong> applies wallpaper from <code>~/.wallpaper</code> in the active desktop session. The worker retries on a later cycle when nobody is signed in.</li>
         </ul>
       </Section>
 
       <Section id="setup-devices" title="Set up Windows PCs and MacBooks">
         <ol className="list-decimal space-y-3 pl-5">
-          <li>Sign in as a superadmin. In <strong>Push Settings</strong>, save the password for the required local administrator account. Use <code>{WINDOWS_DEVICE_ADMIN}</code> on Windows and <code>{MAC_DEVICE_ADMIN}</code> on MacBooks. Allow the MacBook account in Remote Login settings.</li>
+          <li>Sign in as a superadmin. In <strong>Push Settings</strong>, save the password for the local <code>{DEVICE_ADMIN}</code> administrator account on your Windows PCs and MacBooks. Allow the MacBook account in Remote Login settings.</li>
           <li>Add the IP addresses or IPv4 CIDR ranges you manage, one per line. A single range can be as large as <code>/20</code>, and a scan checks up to 4,096 addresses across all ranges. The server must be able to reach device TCP port 22.</li>
           <li>
             Run the current command on each client device. Your WallpaperWizard server retrieves the setup script from GitHub. Use a server address that the client device can reach.
@@ -134,7 +162,8 @@ export function Documentation() {
               <>
                 <h3 className="mt-3 font-semibold text-slate-900">Windows 10/11</h3>
                 <p>Open Windows PowerShell with <strong>Run as administrator</strong> and run this command.</p>
-                <pre className={commandBlock}><code>{`irm '${setupScripts.windows}' | iex`}</code></pre>
+                <pre className={commandBlock}><code>{windowsSetupCommand(setupScripts.windows, setupScripts.serverAddress)}</code></pre>
+                <p className="mt-2">If prompted, enter the WallpaperWizard server’s IPv4 address. Use the address the server connects from when it scans this PC.</p>
                 <h3 className="mt-3 font-semibold text-slate-900">MacBook</h3>
                 <p>Open Terminal and run the setup script with <code>sudo</code>.</p>
                 <pre className={commandBlock}><code>{`curl -fsSL '${setupScripts.macos}' | sudo bash`}</code></pre>
@@ -147,17 +176,27 @@ export function Documentation() {
 
       <Section id="discover-devices" title="Discover and approve devices">
         <ol className="list-decimal space-y-2 pl-5">
-          <li>Go to <strong>Devices</strong> and select <strong>Scan now</strong>. The list shows Windows PCs and MacBooks with the expected discovery marker in the configured address ranges.</li>
-          <li>Verify each new device before selecting <strong>Approve</strong>. The marker identifies the platform, and the pinned host key identifies the individual device.</li>
+          <li>Go to <strong>Devices</strong> and select <strong>Scan now</strong>. Check <strong>Network inventory</strong> for hosts that still need SSH setup. Run the appropriate setup command on your Windows PC or MacBook, then scan again.</li>
+          <li>Verify each new SSH device before selecting <strong>Approve</strong>. The pinned host key identifies the individual device.</li>
           <li>Give a device a recognizable name and an optional group, such as Sales or Lobby. Set the status to <strong>Ignored</strong> to keep a device out of push runs.</li>
         </ol>
-        <p>After upgrading, rerun the current setup command on each existing device before scanning. A matching host key preserves its saved name, group, and approval.</p>
+        <p>A matching SSH host key preserves a device’s saved name, group, and approval across scans.</p>
       </Section>
 
       <Section id="assign-wallpapers" title="Assign and schedule wallpapers">
         <p>Open <strong>Wallpapers</strong>, upload a JPG or PNG up to 20 MB, and give it a title. Choose everyone, a group, or a specific device. Set an optional start and end time, make the wallpaper active, and save.</p>
         <p>The active wallpaper targeting the device directly takes priority over a group wallpaper, which takes priority over one assigned to everyone. At the same priority, the most recently updated matching wallpaper applies.</p>
-        <p>Changes trigger a push when the worker is available. The worker also runs periodically, every 15 minutes by default. Use <strong>Push</strong> on a device or <strong>Push to all</strong> to resend the current assignment. Check <strong>Last push</strong> for the outcome. When a wallpaper expires without a matching replacement, the device keeps the image already applied.</p>
+        <p>Changes trigger a push when the worker is available. The worker also runs periodically, every 15 minutes by default. Use <strong>Push</strong> on a device or <strong>Push to all</strong> to reapply the current assignment. A matching image is reused from the client. Check <strong>Last push</strong> for the outcome.</p>
+        <p>When a wallpaper expires without a matching replacement, the device keeps the image already applied.</p>
+      </Section>
+
+      <Section id="wallpaper-lock-preview" title="Wallpaper locks (work in progress)">
+        <p>Wallpaper deployment uses the standard setup scripts. The wallpaper-lock settings are separate experiments for managed devices.</p>
+        <h3 className="font-semibold text-slate-900">macOS desktop payload</h3>
+        <p>The <code>com.apple.desktop</code> payload points to <code>~/.wallpaper/WallpaperWizard.jpg</code>, which WallpaperWizard populates during a push. The test profile is removable under <strong>System Settings → General → Device Management</strong>. Replace any older profile with its matching updated file and push again to populate the home-folder path.</p>
+        <p>For managed removal, deploy the profile through MDM and grant removal permissions to the helpdesk role there. A manually installed profile cannot assign exclusive removal rights to the local <code>{DEVICE_ADMIN}</code> account. <a className={link} href="https://support.apple.com/guide/deployment/intro-to-device-management-depc0aadd3fe/web">Apple profile management</a></p>
+        <h3 className="font-semibold text-slate-900">Windows wallpaper-lock setting</h3>
+        <p>The experimental PowerShell script applies <strong>Prevent changing desktop background</strong> to local user profiles and the default profile, with an exception for <code>{DEVICE_ADMIN}</code>. Its <code>-Unlock</code> option clears the setting. The prototype covers the Personalization setting. Managed wallpaper enforcement also needs the <strong>Desktop Wallpaper</strong> policy. <a className={link} href="https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-controlpaneldisplay#cpl_personalization_nodesktopbackgroundui">Microsoft policy documentation</a></p>
       </Section>
 
       <Section id="manage-access" title="Manage access and server data">
@@ -171,8 +210,9 @@ export function Documentation() {
 
       <Section id="troubleshoot" title="Troubleshoot discovery and pushes">
         <ul className={list}>
-          <li><strong>Windows PC missing.</strong> Confirm OpenSSH Server is running, check TCP port 22 from the server and the firewall policy on the active network profile, and confirm the PC’s IP is in a scan range.</li>
-          <li><strong>MacBook missing.</strong> Check Remote Login and the IP range. Run the current MacBook setup command and confirm it prints the discovery marker. If the host key has changed, verify the device before approving its new record.</li>
+          <li><strong>Device missing from Network inventory.</strong> Confirm it is awake and its IP is in a configured range. The neighbor cache is most useful when the server and device are on the same subnet.</li>
+          <li><strong>Windows PC missing from Discovered devices.</strong> Check TCP 22 from the server. Rerun Windows setup with the server’s IPv4 address to configure the scoped firewall rule.</li>
+          <li><strong>MacBook missing from Discovered devices.</strong> Check Remote Login and TCP 22 from the server. Run the current MacBook setup command if needed.</li>
           <li><strong>Host key changed.</strong> Verify the device and new key with your administrator before approving the newly discovered record.</li>
           <li><strong>Authentication or account check failed.</strong> Verify the saved password, confirm that the local ithelpdesk account has administrator privileges, and check that it can sign in over SSH.</li>
           <li><strong>MacBook wallpaper did not apply.</strong> Sign in to its desktop and allow System Events if prompted. Then retry the push or wait for the next cycle.</li>
