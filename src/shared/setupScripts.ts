@@ -5,7 +5,7 @@ export const setupPaths = {
   macos: "/setup/macos.sh",
 };
 
-const scriptRevision = "50e01ca1835d6bf74e2f206255867aea0f086a91";
+const scriptRevision = "f930406ea3bfdb09760237af08945983533dc3a0";
 const githubSource = `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${scriptRevision}/public`;
 
 export const setupSourceUrls: SetupDownloadUrls = {
