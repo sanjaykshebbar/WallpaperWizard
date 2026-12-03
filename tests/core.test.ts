@@ -5,9 +5,10 @@ import net from "net";
 import ssh2 from "ssh2";
 import { resolveWallpaper } from "../src/shared/resolveWallpaper";
 import { expandScanRange } from "../src/shared/ipMatch";
-import { probeBanner, fetchHostFingerprint, pushWallpaper } from "../devicePush";
+import { probeBanner, fetchHostFingerprint, pushWallpaper, unlockWallpaperStore, lockWallpaperStore } from "../devicePush";
 import { bannerOs, hasPinnedKey, isMacBook } from "../src/shared/deviceDiscovery";
 import { setupDownloadUrls, setupSourceUrls, pickLanIp } from "../src/shared/setupScripts";
+import { parseArpTable, isAppleMac, guessHostOs } from "../src/shared/networkScan";
 
 test("setup commands expose only WallpaperWizard routes", () => {
   assert.deepEqual(setupDownloadUrls(), {
@@ -82,6 +83,43 @@ test("the device list and push targets require a pinned host key, nothing more",
   assert.equal(hasPinnedKey({ sshFingerprint }), true);
   assert.equal(hasPinnedKey({ sshFingerprint: "" }), false);
   assert.equal(hasPinnedKey({}), false);
+});
+
+test("network inventory: ARP parses across OSes, and the OS guess ranks ports > MAC vendor > hostname", () => {
+  const macArp = "? (172.25.148.45) at a4:83:e7:11:22:33 on en0 ifscope [ethernet]\n" +
+    "? (172.25.148.1) at 0:11:22:aa:bb:cc on en0 ifscope [ethernet]\n" +
+    "? (172.25.148.9) at (incomplete) on en0";
+  const winArp = "Interface: 172.25.148.137 --- 0xb\r\n  172.25.148.45        a4-83-e7-11-22-33     dynamic\r\n";
+  assert.deepEqual(parseArpTable(macArp), [
+    { ip: "172.25.148.45", mac: "a4:83:e7:11:22:33" },
+    { ip: "172.25.148.1", mac: "00:11:22:aa:bb:cc" } // short octet gets zero-padded; incomplete entry dropped
+  ]);
+  assert.deepEqual(parseArpTable(winArp), [{ ip: "172.25.148.45", mac: "a4:83:e7:11:22:33" }]);
+
+  assert.equal(isAppleMac("A4-83-E7-11-22-33"), true);
+  assert.equal(isAppleMac("00:11:22:aa:bb:cc"), false);
+
+  assert.equal(guessHostOs({ mac: "a4:83:e7:11:22:33", openPorts: [445], hostname: "johns-macbook.local" }), "windows"); // a Windows port wins over everything
+  assert.equal(guessHostOs({ mac: "a4:83:e7:11:22:33", openPorts: [], hostname: null }), "macos");
+  assert.equal(guessHostOs({ mac: "00:11:22:aa:bb:cc", openPorts: [3389], hostname: null }), "windows");
+  assert.equal(guessHostOs({ mac: "00:11:22:aa:bb:cc", openPorts: [], hostname: "DESKTOP-AB12" }), "windows");
+  assert.equal(guessHostOs({ mac: "00:11:22:aa:bb:cc", openPorts: [], hostname: "studio.local" }), "macos");
+  assert.equal(guessHostOs({ mac: null, openPorts: [], hostname: null }), "unknown");
+});
+
+test("macOS push unlocks the wallpaper store, then re-locks it root-owned + immutable", () => {
+  const unlock = unlockWallpaperStore();
+  const lock = lockWallpaperStore();
+  assert.match(unlock, /chflags noschg/);      // hand the store back so WindowServer can write it
+  assert.match(unlock, /chown "\$2":staff/);
+  assert.match(lock, /chown root:wheel/);       // then only root/ithelpdesk can change it
+  assert.match(lock, /chmod 444/);
+  assert.match(lock, /chflags schg/);
+  for (const s of [unlock, lock]) {
+    assert.match(s, /stat -f %Su \/dev\/console/);                     // acts on the console user
+    assert.match(s, /com\.apple\.wallpaper\/Store\/Index\.plist/);     // modern store
+    assert.match(s, /Dock\/desktoppicture\.db/);                       // legacy store
+  }
 });
 
 test("only MacBook hardware models qualify for macOS wallpaper pushes", () => {

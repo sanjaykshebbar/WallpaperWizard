@@ -10,7 +10,7 @@ import { WallpaperService } from '../services/wallpaperService';
 import { DeviceService } from '../services/deviceService';
 import { MAC_DEVICE_ADMIN, WINDOWS_DEVICE_ADMIN } from '../shared/deviceAccount';
 import { resolveWallpaper, isLive } from '../shared/resolveWallpaper';
-import { Wallpaper, WallpaperScope, Device, PushSettings, WorkerStatus } from '../types';
+import { Wallpaper, WallpaperScope, Device, NetworkHost, PushSettings, WorkerStatus } from '../types';
 import InfoTip from '../components/InfoTip';
 import Brand from '../components/Brand';
 import OnboardingTour from '../components/OnboardingTour';
@@ -67,6 +67,7 @@ export default function Admin() {
 
   const [wallpapers, setWallpapers] = useState<Wallpaper[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
+  const [networkHosts, setNetworkHosts] = useState<NetworkHost[]>([]);
   const [worker, setWorker] = useState<WorkerStatus | null>(null);
   const [settings, setSettings] = useState<PushSettings | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -88,10 +89,11 @@ export default function Admin() {
 
   const refresh = useCallback(async () => {
     try {
-      const [w, d, s] = await Promise.all([WallpaperService.list(), DeviceService.list(), DeviceService.workerStatus()]);
+      const [w, d, s, n] = await Promise.all([WallpaperService.list(), DeviceService.list(), DeviceService.workerStatus(), DeviceService.networkHosts()]);
       setWallpapers(w);
       setDevices(d);
       setWorker(s);
+      setNetworkHosts(n);
     } catch (err: any) {
       if (/sign in/i.test(err.message)) {
         await logoutAdmin();
@@ -353,7 +355,11 @@ export default function Admin() {
               running ? 'bg-blue-50 border-blue-100 text-blue-700' : 'bg-slate-50 border-slate-200 text-slate-500'
             }`} id="worker-badge" aria-live="polite">
               {running ? <Loader2 className="w-3 h-3 animate-spin" /> : <span className="w-2 h-2 rounded-full bg-emerald-500" />}
-              {running ? 'Scanning / pushing' : lastRun?.finishedAt ? `Last run ${new Date(lastRun.finishedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Idle'}
+              {running
+                ? worker?.progress
+                  ? `Scanning ${worker.progress.scanned}/${worker.progress.total}${worker.progress.found ? ` · ${worker.progress.found} found` : ''}`
+                  : 'Scanning / pushing'
+                : lastRun?.finishedAt ? `Last run ${new Date(lastRun.finishedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Idle'}
             </div>
 
             <div className="flex items-center gap-0.5 bg-slate-100 border border-slate-200 rounded-full p-0.5" id="theme-switcher">
@@ -533,6 +539,17 @@ export default function Admin() {
                     {lastRun?.finishedAt && ` · last run found ${lastRun.found}, pushed ${lastRun.pushed}, failed ${lastRun.failed}`}
                     {lastRun?.note && ` · ${lastRun.note}`}
                   </p>
+                  {running && worker?.progress && (
+                    <div className="mt-2 w-56 max-w-full" aria-live="polite">
+                      <div className="flex justify-between text-[10px] text-slate-500 mb-0.5">
+                        <span>Scanning {worker.progress.scanned}/{worker.progress.total}</span>
+                        <span>{worker.progress.found} found</span>
+                      </div>
+                      <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div className="h-full bg-blue-500 transition-all" style={{ width: `${worker.progress.total ? Math.round(worker.progress.scanned / worker.progress.total * 100) : 0}%` }} />
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="flex gap-2">
                   {isSuperadmin && pending.length > 0 && (
@@ -661,6 +678,46 @@ export default function Admin() {
                     </tbody>
                   </table>
                   <datalist id="ww-device-groups">{groups.map(g => <option key={g} value={g} />)}</datalist>
+                </div>
+              )}
+
+              {networkHosts.length > 0 && (
+                <div className="mt-6 bg-white rounded-xl border border-slate-200 overflow-hidden">
+                  <div className="px-5 py-3 border-b border-slate-100">
+                    <h3 className="font-bold text-slate-800 text-sm">Other devices on the network</h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {networkHosts.length} host{networkHosts.length === 1 ? '' : 's'} seen on the subnet without SSH — run the setup command on these to manage them. OS is a best-effort guess.
+                    </p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] uppercase tracking-wider">
+                          <th className="px-4 py-2.5 font-bold">Likely OS</th>
+                          <th className="px-4 py-2.5 font-bold">Address</th>
+                          <th className="px-4 py-2.5 font-bold">Hostname</th>
+                          <th className="px-4 py-2.5 font-bold">MAC</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {networkHosts.map(h => (
+                          <tr key={h.ip}>
+                            <td className="px-4 py-3">
+                              <span className="flex items-center gap-2">
+                                {h.osGuess === 'macos' ? <Apple className="w-4 h-4 text-slate-500" aria-label="Likely MacBook" />
+                                  : h.osGuess === 'windows' ? <Monitor className="w-4 h-4 text-blue-600" aria-label="Likely Windows" />
+                                  : <MonitorSmartphone className="w-4 h-4 text-slate-400" aria-label="Unknown OS" />}
+                                <span className="text-slate-600">{h.osGuess === 'macos' ? 'Mac' : h.osGuess === 'windows' ? 'Windows' : 'Unknown'}</span>
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-slate-700">{h.ip}</td>
+                            <td className="px-4 py-3 text-slate-600">{h.hostname || '—'}</td>
+                            <td className="px-4 py-3 font-mono text-slate-400">{h.mac || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </section>

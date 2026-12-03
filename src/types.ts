@@ -77,6 +77,18 @@ export interface Device {
   applied: { wallpaperId: string; version: string } | null; // version = wallpaper.updatedAt
 }
 
+/** Best-effort OS for a host seen on the network but not reachable over SSH. */
+export type HostOsGuess = 'windows' | 'macos' | 'unknown';
+
+/** A host seen on the LAN (via ARP) that is not an SSH-managed device — inventory only, refreshed each scan. */
+export interface NetworkHost {
+  ip: string;
+  mac: string | null;
+  hostname: string | null;
+  osGuess: HostOsGuess;
+  lastSeen: string;
+}
+
 export interface SetupDownloadUrls {
   windows: string;
   macos: string;
@@ -96,6 +108,7 @@ export interface PushSettings {
 export interface WorkerStatus {
   running: boolean;
   lastRun: { startedAt: string; finishedAt: string | null; found: number; pushed: number; failed: number; note: string | null } | null;
+  progress: { scanned: number; total: number; found: number } | null; // live during a scan sweep, null otherwise
 }
 
 export interface TwoFactorFactor {

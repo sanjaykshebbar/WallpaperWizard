@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  WallpaperWizard — macOS Wallpaper Lock configuration profile.
+  Forces the desktop picture at /Library/Desktop Pictures/WallpaperWizard.jpg and prevents
+  users from changing it. Deliver this through your MDM (Jamf, Intune, Kandji, Mosyle, Addigy...)
+  as a DEVICE profile. On macOS 11+ a configuration profile cannot be installed silently over
+  SSH — it must come from MDM, or be approved by hand in System Settings > Privacy & Security > Profiles.
+  Place the image at the path below on every Mac (WallpaperWizard can push the file); updating that
+  file updates the wallpaper everywhere, and only an administrator can replace it.
+-->
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.apple.desktop</string>
+      <key>PayloadIdentifier</key>
+      <string>com.wallpaperwizard.desktop.lock</string>
+      <key>PayloadUUID</key>
+      <string>61D9D48C-EA00-4CF4-A4D4-AE27C309F2B1</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadEnabled</key>
+      <true/>
+      <key>PayloadDisplayName</key>
+      <string>Desktop Wallpaper (locked)</string>
+      <key>override-picture-path</key>
+      <string>/Library/Desktop Pictures/WallpaperWizard.jpg</string>
+    </dict>
+  </array>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadIdentifier</key>
+  <string>com.wallpaperwizard.wallpaper-lock</string>
+  <key>PayloadUUID</key>
+  <string>6365EA80-2AD5-458A-8D78-09CD07D26D88</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+  <key>PayloadDisplayName</key>
+  <string>WallpaperWizard — Wallpaper Lock</string>
+  <key>PayloadDescription</key>
+  <string>Forces the desktop wallpaper and prevents users from changing it. Only an administrator (via MDM or WallpaperWizard) can update the image.</string>
+  <key>PayloadOrganization</key>
+  <string>WallpaperWizard</string>
+  <key>PayloadScope</key>
+  <string>System</string>
+  <key>PayloadRemovalDisallowed</key>
+  <true/>
+</dict>
+</plist>

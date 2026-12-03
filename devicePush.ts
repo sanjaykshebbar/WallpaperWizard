@@ -16,6 +16,17 @@ import { MAC_DEVICE_ADMIN, WINDOWS_DEVICE_ADMIN } from "./src/shared/deviceAccou
 const CONNECT_TIMEOUT_MS = 10_000;
 
 /** Reads the SSH identification banner (e.g. "SSH-2.0-OpenSSH_for_Windows_9.5"), or null if port 22 is closed. */
+/** True if a TCP connection to ip:port completes — used as a lightweight OS hint for non-SSH hosts. */
+export function portOpen(ip: string, port: number, timeoutMs = 1200): Promise<boolean> {
+  return new Promise(resolve => {
+    const socket = net.connect({ host: ip, port });
+    const done = (v: boolean) => { socket.destroy(); resolve(v); };
+    socket.setTimeout(timeoutMs, () => done(false));
+    socket.on("connect", () => done(true));
+    socket.on("error", () => done(false));
+  });
+}
+
 export function probeBanner(ip: string, timeoutMs = 1500, port = 22): Promise<string | null> {
   return new Promise(resolve => {
     const socket = net.connect({ host: ip, port });
@@ -167,6 +178,27 @@ if [ -z "$U" ] || [ "$U" = root ] || [ "$U" = loginwindow ]; then echo PENDING_L
 sudo -S -p '' launchctl asuser "$(id -u "$U")" sudo -u "$U" osascript -e 'tell application "System Events" to tell every desktop to set picture to POSIX file "${imagePath}"' && echo "APPLIED:$U"`;
 }
 
+// The console user's wallpaper store, across macOS versions. Locking it (root-owned + schg immutable)
+// stops the user and their WindowServer from changing the wallpaper; only root/ithelpdesk can.
+const WALLPAPER_STORES =
+  '"$1/Library/Application Support/com.apple.wallpaper/Store/Index.plist" "$1/Library/Application Support/Dock/desktoppicture.db"';
+
+/** Clears the wallpaper-store lock for the console user so a push can update it (paired with lockWallpaperStore). */
+export function unlockWallpaperStore(): string {
+  return `U=$(stat -f %Su /dev/console)
+case "$U" in ""|root|loginwindow) exit 0;; esac
+H=$(dscl . -read /Users/"$U" NFSHomeDirectory | awk '{print $2}')
+sudo -S -p '' /bin/sh -c 'for f in ${WALLPAPER_STORES}; do [ -e "$f" ] && { /usr/bin/chflags noschg "$f"; /usr/sbin/chown "$2":staff "$f"; /bin/chmod 600 "$f"; }; done' _ "$H" "$U"`;
+}
+
+/** Re-locks the console user's wallpaper store (root-owned, read-only, immutable) so only root/ithelpdesk can change it. */
+export function lockWallpaperStore(): string {
+  return `U=$(stat -f %Su /dev/console)
+case "$U" in ""|root|loginwindow) exit 0;; esac
+H=$(dscl . -read /Users/"$U" NFSHomeDirectory | awk '{print $2}')
+sudo -S -p '' /bin/sh -c 'for f in ${WALLPAPER_STORES}; do [ -e "$f" ] && { /usr/sbin/chown root:wheel "$f"; /bin/chmod 444 "$f"; /usr/bin/chflags schg "$f"; }; done' _ "$H"`;
+}
+
 export interface PushResult {
   ok: boolean;
   applied: boolean; // true when the wallpaper is set now or guaranteed at next sign-in
@@ -228,7 +260,14 @@ export async function pushWallpaper(
       await exec(client, `mkdir -p ${MAC_DIR} && chmod 755 ${MAC_DIR} && rm -f ${MAC_DIR}/wallpaper-*`);
       await upload(client, imagePath, image.data);
       await exec(client, `chmod 644 ${imagePath}`);
-      const res = await exec(client, macApplyScript(imagePath), password + "\n");
+      // Lock the wallpaper to ithelpdesk/root: unlock the store, apply, then re-lock it (immutable).
+      await exec(client, unlockWallpaperStore(), password + "\n");
+      let res;
+      try {
+        res = await exec(client, macApplyScript(imagePath), password + "\n");
+      } finally {
+        await exec(client, lockWallpaperStore(), password + "\n"); // always leave it locked, even if the apply failed
+      }
       if (res.stdout.includes("PENDING_LOGON")) {
         // shortcut: macOS has no logon hook without an agent/profile, so we retry each cycle until someone signs in
         return { ok: true, applied: false, os, hostname, message: "No one signed in; will retry next cycle." };

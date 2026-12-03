@@ -5,13 +5,18 @@ import crypto from "crypto";
 import dns from "dns";
 import os from "os";
 import multer from "multer";
+import { execFile } from "child_process";
+import { promisify } from "util";
 import { ipIsAllowed, isValidAllowlistEntry, normalizeIp, expandScanRange, MAX_SCAN_HOSTS } from "./src/shared/ipMatch";
 import { resolveWallpaper } from "./src/shared/resolveWallpaper";
 import { bannerOs, hasPinnedKey } from "./src/shared/deviceDiscovery";
+import { parseArpTable, guessHostOs } from "./src/shared/networkScan";
 import { isDeviceAdminUsername, MAC_DEVICE_ADMIN } from "./src/shared/deviceAccount";
 import { setupDownloadUrls, setupPaths, setupSourceUrls, pickLanIp } from "./src/shared/setupScripts";
-import { probeBanner, fetchHostFingerprint, pushWallpaper, mapLimit } from "./devicePush";
-import type { Wallpaper, Device, WorkerStatus } from "./src/types";
+import { probeBanner, portOpen, fetchHostFingerprint, pushWallpaper, mapLimit } from "./devicePush";
+import type { Wallpaper, Device, WorkerStatus, NetworkHost } from "./src/types";
+
+const execFileAsync = promisify(execFile);
 
 // Ensure persistent folders exist inside the self-contained container
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -76,6 +81,7 @@ interface DbSchema {
   audit: AuditRecord[];
   wallpapers: Wallpaper[];
   devices: Device[];
+  networkHosts: NetworkHost[];
   push: PushConfig;
 }
 
@@ -97,6 +103,7 @@ const DEFAULT_DB: DbSchema = {
   audit: [],
   wallpapers: [],
   devices: [],
+  networkHosts: [],
   push: DEFAULT_PUSH
 };
 
@@ -118,6 +125,7 @@ function readDb(): DbSchema {
   db.audit = db.audit || [];
   db.wallpapers = db.wallpapers || [];
   db.devices = db.devices || [];
+  db.networkHosts = db.networkHosts || [];
   db.push = { ...DEFAULT_PUSH, ...(db.push || {}) };
   return db;
 }
@@ -381,7 +389,7 @@ const upload = multer({
 // --- Discovery + push worker ---
 // Discover supported devices by host key, then push wallpapers to approved devices.
 
-const workerStatus: WorkerStatus = { running: false, lastRun: null };
+const workerStatus: WorkerStatus = { running: false, lastRun: null, progress: null };
 
 /** Read-modify-write one device synchronously, so it never clobbers dashboard edits made mid-cycle. */
 function updateDevice(id: string, fn: (d: Device) => void) {
@@ -396,7 +404,10 @@ function updateDevice(id: string, fn: (d: Device) => void) {
 async function discover(ranges: string[]): Promise<number> {
   const ips = [...new Set(ranges.flatMap(r => expandScanRange(r) || []))].slice(0, MAX_SCAN_HOSTS);
   const seen = new Set<string>();
+  const sshIps = new Set<string>();
+  workerStatus.progress = { scanned: 0, total: ips.length, found: 0 };
   await mapLimit(ips, 64, async ip => {
+   try {
     const banner = await probeBanner(ip, 2500);
     if (!banner) return;
     const key = await fetchHostFingerprint(ip);
@@ -407,6 +418,8 @@ async function discover(ranges: string[]): Promise<number> {
     // Clear the old address when a replacement answers at this IP.
     for (const d of db.devices.filter(d => d.id !== key.id && d.ip === ip)) d.ip = "";
     seen.add(key.id);
+    sshIps.add(ip);
+    if (workerStatus.progress) workerStatus.progress.found = seen.size;
     const now = new Date().toISOString();
     if (device) {
       // A changed host key is a different machine; approval (the trust gate) must be earned again.
@@ -431,8 +444,43 @@ async function discover(ranges: string[]): Promise<number> {
         if (names[0]) updateDevice(key.id, d => { d.hostname = d.hostname || names[0]; });
       }).catch(() => { /* no PTR record: normal on many networks */ });
     }
+   } finally {
+    if (workerStatus.progress) workerStatus.progress.scanned++;
+   }
   });
+  // The SSH sweep above makes the OS resolve every live host at layer 2, so the ARP cache now
+  // holds the whole subnet — including firewalled Windows PCs that ignore ping and port probes.
+  const inventory = await scanNetworkHosts(new Set(ips), sshIps);
+  const db = readDb();
+  db.networkHosts = inventory;
+  writeDb(db);
+  workerStatus.progress = null;
   return seen.size;
+}
+
+/** Inventory of live hosts that are NOT SSH-managed: read from the ARP cache, with a best-effort OS guess. */
+async function scanNetworkHosts(scannedIps: Set<string>, sshIps: Set<string>): Promise<NetworkHost[]> {
+  let table: Array<{ ip: string; mac: string }>;
+  try {
+    // Add the sbin dirs: arp lives in /usr/sbin, which is often missing from a service's PATH.
+    const { stdout } = await execFileAsync("arp", [os.platform() === "win32" ? "-a" : "-an"], {
+      env: { ...process.env, PATH: `${process.env.PATH || ""}:/usr/sbin:/sbin` }
+    });
+    table = parseArpTable(stdout);
+  } catch {
+    return []; // no arp on this host: skip the inventory rather than fail the scan
+  }
+  const byIp = new Map<string, string>();
+  for (const { ip, mac } of table) {
+    if (scannedIps.has(ip) && !sshIps.has(ip) && !byIp.has(ip)) byIp.set(ip, mac);
+  }
+  const now = new Date().toISOString();
+  const hosts = await mapLimit([...byIp], 64, async ([ip, mac]): Promise<NetworkHost> => {
+    const openPorts = (await Promise.all([445, 3389].map(async p => (await portOpen(ip, p)) ? p : 0))).filter(Boolean);
+    const hostname = await dns.promises.reverse(ip).then(n => n[0] || null).catch(() => null);
+    return { ip, mac, hostname, osGuess: guessHostOs({ mac, openPorts, hostname }), lastSeen: now };
+  });
+  return hosts.sort((a, b) => a.ip.localeCompare(b.ip, undefined, { numeric: true }));
 }
 
 async function pushDevices(deviceIds: string[] | null, force: boolean): Promise<{ pushed: number; failed: number }> {
@@ -499,6 +547,7 @@ async function runCycle(opts: { scan: boolean; deviceIds?: string[] | null; forc
   } finally {
     run.finishedAt = new Date().toISOString();
     workerStatus.running = false;
+    workerStatus.progress = null;
   }
   return true;
 }
@@ -1010,6 +1059,11 @@ async function startServer() {
     const db = readDb();
     // Every SSH host we pinned a key for; the client greens the ones a push has confirmed manageable.
     res.json(db.devices.filter(hasPinnedKey).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)));
+  });
+
+  // Live hosts on the subnet that are not SSH-managed — inventory only, so the admin can see every PC/Mac on the network.
+  app.get("/api/network-hosts", requireAuth, (_req, res) => {
+    res.json(readDb().networkHosts);
   });
 
   app.post("/api/devices/:id", requireSuperadmin, (req, res) => {

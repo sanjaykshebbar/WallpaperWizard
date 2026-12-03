@@ -3,11 +3,16 @@
  */
 
 import { api } from './api';
-import { Device, DeviceStatus, PushSettings, WorkerStatus } from '../types';
+import { Device, DeviceStatus, NetworkHost, PushSettings, WorkerStatus } from '../types';
 
 export const DeviceService = {
   list(): Promise<Device[]> {
     return api('/api/devices');
+  },
+
+  /** Live hosts on the subnet that aren't SSH-managed (not pushable) — for network visibility only. */
+  networkHosts(): Promise<NetworkHost[]> {
+    return api('/api/network-hosts');
   },
 
   async update(id: string, changes: { status?: DeviceStatus; group?: string | null; label?: string | null }): Promise<void> {
