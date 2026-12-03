@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 
-readonly version=1.5.2
+readonly version=1.6.0
 readonly device_account=ithelpdesk
 readonly discovery_marker='WW_MACOS_SHA256_987ead801447509838f013e86c3cefee3ea3a8f02593f3dcf342937ca9071bb1'
 readonly profile_id='com.wallpaperwizard.test.wallpaper-lock'
@@ -15,13 +15,22 @@ lock_dir=${WW_MAC_SETUP_LOCK_DIR:-/var/db/wallpaperwizard-macos-setup.lock}
 profile_url=${WW_MAC_SETUP_PROFILE_URL:-}
 profile_dir=${WW_MAC_SETUP_PROFILE_DIR:-}
 attempts=${WW_MAC_SETUP_ATTEMPTS:-4}
-dry_run=0
+profile_timeout=${WW_MAC_SETUP_PROFILE_TIMEOUT:-300}
+check_in_url=''
+check_in_token=''
+dry_run=0 verbose=0 stage_only=0 close_terminal=0
 processed=0 skipped=0 planned=0 errors=0
 lock_owned=0 config_temp='' profile_temp='' desktop_user='' desktop_uid=''
 remote_login='' ssh_addendum='' needs_keys=0
+log_file='' step_pid='' step_report='' cursor_hidden=0 step_worker=0
 
 log() {
-  printf '%s | %s | %s\n' "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1" "$2" >&2
+  local line
+  line=$(printf '%s | %s | %s' "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1" "$2")
+  printf '%s\n' "$line" >&2
+  if [[ -n "$log_file" ]] && (( !step_worker )); then
+    printf '%s\n' "$line" >> "$log_file"
+  fi
 }
 
 fail() {
@@ -32,19 +41,44 @@ fail() {
 
 desktop_run() { /usr/bin/sudo -n -H -u "$desktop_user" -- "$@"; }
 
-cleanup() {
-  local status=$?
-  trap - EXIT
-  trap '' INT HUP TERM
+restore_cursor() {
+  if (( cursor_hidden )); then
+    printf '\r\033[K'
+    /usr/bin/tput cnorm 2>/dev/null || true
+    cursor_hidden=0
+  fi
+}
+
+cleanup_worker_files() {
+  local status=0
   if [[ -n "$profile_temp" ]] && ! desktop_run /bin/rm -f "$profile_temp"; then
     log ERROR 'Unable to clean up the profile download.'
     errors=$((errors + 1))
-    if (( status == 0 )); then status=6; fi
+    status=6
   fi
   if [[ -n "$config_temp" ]] && ! /bin/rm -f "$config_temp"; then
     log ERROR 'Unable to clean up the SSH configuration candidate.'
     errors=$((errors + 1))
     if (( status == 0 )); then status=5; fi
+  fi
+  return "$status"
+}
+
+cleanup() {
+  local status=$?
+  trap - EXIT
+  trap '' INT HUP TERM
+  restore_cursor
+  if [[ -n "$step_pid" ]]; then
+    kill -TERM "$step_pid" 2>/dev/null || true
+    wait "$step_pid" 2>/dev/null || true
+  fi
+  if [[ -n "$step_report" ]]; then
+    if ! /bin/rm -f "$step_report"; then
+      errors=$((errors + 1))
+      log ERROR 'Unable to clean up the setup step report.'
+      if (( status == 0 )); then status=4; fi
+    fi
   fi
   if (( lock_owned )) && ! /bin/rmdir "$lock_dir"; then
     log ERROR 'Unable to release the setup lock.'
@@ -59,14 +93,80 @@ cleanup() {
   exit "$status"
 }
 
-usage() {
-  /bin/cat <<'HELP'
-WallpaperWizard MacBook setup v1.5.2
+finish_step() {
+  local status=$? cleanup_status=0
+  trap - EXIT
+  trap '' INT HUP TERM
+  cleanup_worker_files || cleanup_status=$?
+  if (( status == 0 )); then status=$cleanup_status; fi
+  printf '%s %s %s\n' "$processed" "$skipped" "$errors" > "$step_report" || exit 4
+  exit "$status"
+}
 
+step_worker_run() {
+  step_worker=1
+  trap finish_step EXIT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  "$@"
+}
+
+run_step() {
+  local label=$1 status=0 frame=0 next_processed next_skipped next_errors suffix=''
+  local -a spinner=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+  shift
+  if (( dry_run )); then
+    "$@"
+    return
+  fi
+
+  if (( verbose )); then
+    (step_worker_run "$@") > >(/usr/bin/tee -a "$log_file" >&2) 2>&1 &
+  else
+    (step_worker_run "$@") >> "$log_file" 2>&1 &
+  fi
+  step_pid=$!
+  if [[ -t 1 && "${TERM:-dumb}" != dumb ]] && (( !verbose )) && /usr/bin/tput civis 2>/dev/null; then
+    cursor_hidden=1
+    while kill -0 "$step_pid" 2>/dev/null; do
+      printf '\r\033[K%s %s' "${spinner[frame]}" "$label"
+      frame=$(((frame + 1) % ${#spinner[@]}))
+      /bin/sleep 0.1
+    done
+  else
+    log INFO "$label"
+  fi
+
+  wait "$step_pid" || status=$?
+  step_pid=''
+  restore_cursor
+  if [[ -f "$step_report" ]] && read -r next_processed next_skipped next_errors < "$step_report"; then
+    if (( next_skipped > skipped && next_processed == processed )); then suffix=' (skipped)'; fi
+    processed=$next_processed skipped=$next_skipped errors=$next_errors
+    /bin/rm -f "$step_report"
+  elif (( status == 0 )); then
+    status=4
+  fi
+  if (( status != 0 )); then
+    log ERROR "✖ $label failed (exit $status). Log: $log_file"
+    exit "$status"
+  fi
+  log INFO "✔ $label$suffix"
+}
+
+usage() {
+  printf 'WallpaperWizard MacBook setup v%s\n\n' "$version"
+  /bin/cat <<'HELP'
 Usage: sudo /bin/bash macos.sh [options]
 
   --dry-run                Inspect the Mac and preview changes without applying them.
-  --wallpaper-profile URL  Stage the verified removable test profile (optional).
+  --wallpaper-profile URL  Open the verified test profile and wait for manual installation.
+  --profile-timeout N      Time to wait for installation, in seconds (default: 300).
+  --stage-only             Open the profile and return without waiting for installation.
+  --close-terminal         Wait five seconds after verification before the launcher exits.
+  --check-in-url URL        Send a verification request to the setup server after installation.
+  --check-in-token TOKEN    Short-lived setup token copied from Push Settings.
+  --verbose                Stream detailed step output as well as saving it to the log.
   --ssh-config PATH        OpenSSH config (default: /etc/ssh/sshd_config).
   --lock-dir PATH          Setup lock directory (default: /var/db/wallpaperwizard-macos-setup.lock).
   --profile-dir PATH       Profile cache (default: invoking user's ~/Library/Caches/WallpaperWizard).
@@ -75,7 +175,8 @@ Usage: sudo /bin/bash macos.sh [options]
   --version                Show the setup version.
 
 Environment defaults: WW_MAC_SETUP_SSH_CONFIG, WW_MAC_SETUP_LOCK_DIR,
-WW_MAC_SETUP_PROFILE_URL, WW_MAC_SETUP_PROFILE_DIR, WW_MAC_SETUP_ATTEMPTS.
+WW_MAC_SETUP_PROFILE_URL, WW_MAC_SETUP_PROFILE_DIR, WW_MAC_SETUP_ATTEMPTS,
+WW_MAC_SETUP_PROFILE_TIMEOUT.
 CLI options take precedence. URLs with credentials, queries, or fragments are rejected.
 
 Requires a MacBook, macOS system tools, sudo, and a local ithelpdesk
@@ -93,7 +194,10 @@ parse_options() {
       --help) usage; exit 0 ;;
       --version) printf '%s\n' "$version"; exit 0 ;;
       --dry-run) dry_run=1; shift; continue ;;
-      --wallpaper-profile|--ssh-config|--lock-dir|--profile-dir|--attempts)
+      --verbose) verbose=1; shift; continue ;;
+      --stage-only) stage_only=1; shift; continue ;;
+      --close-terminal) close_terminal=1; shift; continue ;;
+      --wallpaper-profile|--ssh-config|--lock-dir|--profile-dir|--attempts|--profile-timeout|--check-in-url|--check-in-token)
         [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail 2 'A setup option is missing its value. Run with --help.'
         case "$1" in
           --wallpaper-profile) profile_url=$2 ;;
@@ -101,6 +205,9 @@ parse_options() {
           --lock-dir) lock_dir=$2 ;;
           --profile-dir) profile_dir=$2 ;;
           --attempts) attempts=$2 ;;
+          --profile-timeout) profile_timeout=$2 ;;
+          --check-in-url) check_in_url=$2 ;;
+          --check-in-token) check_in_token=$2 ;;
         esac
         shift 2
         ;;
@@ -136,7 +243,20 @@ secure_system_path() {
 }
 
 validate_options() {
+  local url_pattern='^https?://([A-Za-z0-9.-]+|\[[A-Fa-f0-9:.]+\])(:[0-9]{1,5})?/[^[:space:][:cntrl:]?#]*$'
   [[ "$attempts" =~ ^[1-6]$ ]] || fail 2 'Download attempts must be an integer from 1 to 6.'
+  if ! [[ "$profile_timeout" =~ ^[0-9]{1,4}$ ]] || (( 10#$profile_timeout < 1 || 10#$profile_timeout > 1800 )); then
+    fail 2 'The profile installation timeout must be from 1 to 1800 seconds.'
+  fi
+  profile_timeout=$((10#$profile_timeout))
+  if (( close_terminal )) && { [[ -z "$profile_url" ]] || (( stage_only )); }; then
+    fail 2 'Closing the Terminal requires verification of a WallpaperWizard profile.'
+  fi
+  if [[ -n "$check_in_url" || -n "$check_in_token" ]]; then
+    if [[ -z "$profile_url" || ! "$check_in_url" =~ $url_pattern || ! "$check_in_token" =~ ^[a-f0-9]{64}$ ]] || (( stage_only )); then
+      fail 2 'Check-in requires a profile, the setup server URL, and a valid setup token.'
+    fi
+  fi
   if ! absolute_path "$ssh_config" || ! absolute_path "$lock_dir"; then
     fail 2 'The SSH config and lock directory must be absolute paths.'
   fi
@@ -144,7 +264,6 @@ validate_options() {
     absolute_path "$profile_dir" || fail 2 'The profile cache directory must be an absolute path.'
   fi
   if [[ -n "$profile_url" ]]; then
-    local url_pattern='^https?://([A-Za-z0-9.-]+|\[[A-Fa-f0-9:.]+\])(:[0-9]{1,5})?/[^[:space:][:cntrl:]?#]*$'
     [[ "$profile_url" =~ $url_pattern ]] ||
       fail 2 'Use an HTTP(S) profile URL with no credentials, query, or fragment.'
   fi
@@ -361,6 +480,34 @@ stage_wallpaper_profile() {
   log INFO 'Finish in System Settings > General > Device Management. Review the test profile, click Install, and authenticate if prompted.'
 }
 
+wait_for_profile() {
+  local deadline=$((SECONDS + profile_timeout)) installed_status
+  while :; do
+    installed_status=0
+    profile_installed || installed_status=$?
+    case "$installed_status" in
+      0) done_step 'WallpaperWizard profile installation verified.'; return ;;
+      1) ;;
+      *) fail 6 'Unable to verify the installed profile.' ;;
+    esac
+    (( SECONDS < deadline )) ||
+      fail 6 'Timed out waiting for profile installation. You can finish in Device Management and rerun setup.'
+    /bin/sleep 1
+  done
+}
+
+report_check_in() {
+  local code
+  if code=$(printf 'header = "Authorization: Bearer %s"\n' "$check_in_token" |
+    desktop_run /usr/bin/curl -q --config - --silent --proto '=http,https' \
+      --request POST --connect-timeout 5 --max-time 20 --output /dev/null --write-out '%{http_code}' \
+      -- "$check_in_url" 2>/dev/null) && [[ "$code" == 200 ]]; then
+    done_step 'The WallpaperWizard server verified this device for review.'
+  else
+    skip "Server check-in was unavailable (HTTP ${code:-unknown})."
+  fi
+}
+
 main() {
   parse_options "$@"
   validate_options
@@ -371,18 +518,38 @@ main() {
     /bin/mkdir -m 700 "$lock_dir" 2>/dev/null ||
       fail 4 'Unable to acquire the setup lock. Check for another run before removing a stale lock.'
     lock_owned=1
+    step_report="$lock_dir/step-result"
+    log_file=$(/usr/bin/mktemp "${lock_dir%/*}/wallpaperwizard-macos-setup.log.XXXXXX") ||
+      fail 4 'Unable to create the setup log.'
   fi
 
   read_remote_login
   read_sshd
-  enable_remote_login
-  configure_discovery_marker
-  stage_wallpaper_profile
+  run_step 'Check Remote Login' enable_remote_login
+  run_step 'Configure SSH discovery' configure_discovery_marker
+  run_step 'Prepare the wallpaper profile' stage_wallpaper_profile
 
   if (( dry_run )); then
+    if [[ -n "$profile_url" ]] && (( !stage_only )); then
+      plan 'Wait for manual approval and verify profile installation.'
+    fi
+    if [[ -n "$check_in_url" ]]; then
+      plan 'Check in with the WallpaperWizard server after verification.'
+    fi
     log INFO 'Dry-run finished.'
-  else
-    log INFO 'SSH setup finished. In WallpaperWizard, save the ithelpdesk password and scan the configured ranges.'
+    return
+  fi
+  if [[ -n "$profile_url" ]] && (( !stage_only )); then
+    log INFO 'If prompted, install the profile in Device Management.'
+    run_step 'Verify wallpaper profile installation' wait_for_profile
+    log INFO 'Wallpaper profile installation verified.'
+    if [[ -n "$check_in_url" ]]; then
+      run_step 'Check in with WallpaperWizard' report_check_in
+    fi
+    if (( close_terminal )) && [[ -t 1 ]]; then
+      log INFO 'Setup succeeded. Closing the setup shell in five seconds.'
+      /bin/sleep 5
+    fi
   fi
 }
 
