@@ -1,5 +1,7 @@
 # Description: Enable OpenSSH and advertise the WallpaperWizard Windows discovery marker.
 # Run once in an elevated Windows PowerShell. The script contains no credentials.
+param([string]$ServerAddress)
+
 $ErrorActionPreference = 'Stop'
 $activity = 'WallpaperWizard Windows setup'
 $discoveryMarker = 'WW_WINDOWS_SHA256_7bd18925be67c4757a7dd7c9d4143179a406acd51120ae404b03a8c5d7daa69a'
@@ -52,6 +54,57 @@ function Set-WallpaperWizardDiscoveryMarker {
     }
 }
 
+function Set-WallpaperWizardFirewallRule {
+    param([string]$RemoteAddress)
+
+    $ruleName = 'WallpaperWizard-SSH-TCP'
+    $parameters = @{
+        Name = $ruleName
+        Enabled = 'True'
+        Direction = 'Inbound'
+        Action = 'Allow'
+        Protocol = 'TCP'
+        LocalPort = 22
+        RemoteAddress = $RemoteAddress
+        Profile = 'Any'
+    }
+    if (Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue) {
+        Set-NetFirewallRule @parameters | Out-Null
+    } else {
+        New-NetFirewallRule @parameters -DisplayName 'WallpaperWizard SSH from server' | Out-Null
+    }
+    if (-not (Get-NetFirewallRule -PolicyStore ActiveStore -Name $ruleName -ErrorAction SilentlyContinue)) {
+        throw 'Windows Firewall policy did not activate the WallpaperWizard rule. Ask your Windows administrator to allow TCP 22 from the WallpaperWizard server.'
+    }
+}
+
+function Assert-WallpaperWizardSshBanner {
+    param([string]$Marker)
+
+    $listener = Get-NetTCPConnection -State Listen -LocalPort 22 -ErrorAction SilentlyContinue |
+        Where-Object { $_.LocalAddress -match '^\d+\.\d+\.\d+\.\d+$' -and $_.LocalAddress -notmatch '^127\.' } |
+        Select-Object -First 1
+    if (-not $listener) {
+        throw 'OpenSSH has no IPv4 listener on TCP 22. Check the sshd service and its ListenAddress and Port settings.'
+    }
+
+    $address = if ($listener.LocalAddress -eq '0.0.0.0') { '127.0.0.1' } else { $listener.LocalAddress }
+    $client = [Net.Sockets.TcpClient]::new()
+    try {
+        $client.ReceiveTimeout = 5000
+        if (-not $client.ConnectAsync($address, 22).Wait(5000)) {
+            throw 'The local OpenSSH connection on TCP 22 timed out.'
+        }
+        $reader = [IO.StreamReader]::new($client.GetStream())
+        $banner = $reader.ReadLine()
+        if ($banner -cnotmatch '^SSH-(2\.0|1\.99)-OpenSSH_for_Windows_' -or ($banner -split '\s+') -cnotcontains $Marker) {
+            throw 'The live OpenSSH banner is missing the WallpaperWizard discovery marker. Check which SSH configuration the sshd service is using.'
+        }
+    } finally {
+        $client.Dispose()
+    }
+}
+
 Write-Host $activity -ForegroundColor Cyan
 Write-Host 'This prepares the PC for wallpaper management over SSH.'
 
@@ -61,6 +114,17 @@ try {
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Open Windows PowerShell with Run as administrator, then run the setup command again.'
+    }
+    if ([string]::IsNullOrWhiteSpace($ServerAddress)) {
+        $ServerAddress = Read-Host 'WallpaperWizard server IPv4 address'
+    }
+    $parsedAddress = $null
+    if ($ServerAddress -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or
+        -not [Net.IPAddress]::TryParse($ServerAddress, [ref]$parsedAddress) -or
+        $parsedAddress.ToString() -ne $ServerAddress -or
+        $parsedAddress.GetAddressBytes()[0] -eq 0 -or [Net.IPAddress]::IsLoopback($parsedAddress) -or
+        $parsedAddress.GetAddressBytes()[0] -ge 224) {
+        throw 'Enter the LAN IPv4 address of the WallpaperWizard server, such as 10.0.0.7.'
     }
     $deviceAdmin = Get-LocalUser -Name 'ithelpdesk' -ErrorAction SilentlyContinue
     if (-not $deviceAdmin -or -not $deviceAdmin.Enabled) {
@@ -83,23 +147,18 @@ try {
         Write-Host 'OpenSSH Server is already installed.'
     }
 
-    Show-WallpaperWizardStep 3 'Starting OpenSSH Server and checking the firewall rule'
+    Show-WallpaperWizardStep 3 'Starting OpenSSH Server'
     Set-Service -Name sshd -StartupType Automatic
     Start-Service -Name sshd
-    $rule = Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue
-    if ($rule) {
-        $rule | Set-NetFirewallRule -Enabled True
-    } else {
-        New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -DisplayName 'OpenSSH Server (sshd)' `
-          -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -Profile Domain,Private | Out-Null
-    }
-    Write-Host 'Windows must allow TCP port 22 from your WallpaperWizard server on the active network profile.'
 
-    Show-WallpaperWizardStep 4 'Configuring the Windows discovery marker and verifying SSH'
+    Show-WallpaperWizardStep 4 'Verifying the live SSH marker and configuring server access'
     Set-WallpaperWizardDiscoveryMarker -Marker $discoveryMarker
     if ((Get-Service -Name sshd).Status -ne 'Running') {
         throw 'OpenSSH Server did not start. Check the sshd service in Windows Services.'
     }
+    Assert-WallpaperWizardSshBanner -Marker $discoveryMarker
+    Set-WallpaperWizardFirewallRule -RemoteAddress $ServerAddress
+    Write-Host "WallpaperWizard firewall rule allows TCP 22 from $ServerAddress."
 
     Write-Host ''
     Write-Host 'Windows setup complete.' -ForegroundColor Green
