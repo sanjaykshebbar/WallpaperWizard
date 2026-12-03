@@ -53,6 +53,8 @@ The browser connects to the app's HTTP or HTTPS origin. The default ports are 30
 | TCP 22 times out on a Windows PC | Rerun setup with the server’s IPv4 address. Verify the `WallpaperWizard-SSH-TCP` rule is active and that no managed firewall policy blocks that connection. |
 | Windows setup stops at the account check | Confirm `.\ithelpdesk` exists, is enabled, and belongs to the local Administrators group. Run the setup command in elevated Windows PowerShell. |
 | MacBook setup stops at the account check | Confirm `ithelpdesk` is a local administrator under Users & Groups. Allow it in Remote Login under Sharing and rerun the script. |
+| MacBook setup reports an existing lock | Check for another setup process. If a forced interruption left an empty lock directory, remove it after confirming no setup is running. |
+| MacBook profile cannot be loaded | Check the setup server URL and the terminal summary. Transient HTTP errors are retried. A checksum mismatch requires a fresh verified copy from the setup server. |
 | macOS requests Full Disk Access during setup | Approve Terminal in Privacy & Security, quit and reopen it, and rerun setup. You can also enable Remote Login directly under Sharing. |
 | macOS requests System Events during the first push | Choose Allow on the Mac. A previous decision can be changed under Privacy & Security → Automation. Retry the push after approval. |
 | Host key changed | Verify the device and its new SSH host key through your normal admin process. Discover and approve the new record after confirming its identity. |

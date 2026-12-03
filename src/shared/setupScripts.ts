@@ -7,7 +7,7 @@ export const setupPaths = {
   macosProfile: "/setup/macos-wallpaper-test.mobileconfig",
 };
 
-const scriptRevision = "e41b10a9b99e17b06ec322c98e4dfab709bda960";
+const scriptRevision = "26d41e5c4650e1bf7727e513d77f747f001f0216";
 const githubSource = `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${scriptRevision}`;
 
 export const setupSourceUrls: SetupDownloadUrls = {

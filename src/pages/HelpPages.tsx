@@ -30,6 +30,9 @@ export function ChangeLog() {
   return (
     <Article>
       <p className="font-medium text-slate-900">Installed version <code>v{version}</code></p>
+      <Section id="version-1-5-2" title="v1.5.2">
+        <p>MacBook setup now offers dry-run, structured logs, and a run summary. A setup lock prevents overlap, and profile downloads retry transient failures before verifying the checksum.</p>
+      </Section>
       <Section id="version-1-5-1" title="v1.5.1">
         <p>MacBook setup now verifies and opens the removable wallpaper test profile. Finish installation in Device Management.</p>
       </Section>
@@ -88,6 +91,9 @@ export function ScriptChangeLog() {
   return (
     <Article>
       <p>The setup scripts prepare Windows PCs and MacBooks for discovery and wallpaper delivery. Use the current commands in Push Settings when configuring a device.</p>
+      <Section id="script-v1-5-2" title="v1.5.2 · MacBook setup reliability">
+        <p>Setup validates permissions and paths before making changes, skips completed steps, and cleans up its temporary files and lock. The script reuses its verified test profile and reports specific exit codes. Run with <code>--help</code> for the available options.</p>
+      </Section>
       <Section id="script-v1-5-1" title="v1.5.1 · MacBook test profile">
         <p>After SSH setup, the MacBook script downloads the removable test profile from the setup server, verifies its checksum, and opens it for administrator approval. The terminal reports where to finish the installation.</p>
       </Section>
@@ -173,6 +179,7 @@ export function Documentation() {
                 <h3 className="mt-3 font-semibold text-slate-900">MacBook</h3>
                 <p>Open Terminal and run the setup script with <code>sudo</code>.</p>
                 <pre className={commandBlock}><code>{macSetupCommand(setupScripts.macos, setupScripts.macosProfile)}</code></pre>
+                <p className="mt-2">Append <code>--dry-run</code> to preview this command. Append <code>--help</code> to see configuration options and exit codes.</p>
                 <p className="mt-2">If macOS requests Full Disk Access, setup opens the approval pane. Enable Terminal in <strong>Privacy &amp; Security → Full Disk Access</strong>, then quit and reopen Terminal before rerunning setup. You can also enable Remote Login directly in <strong>System Settings → General → Sharing</strong> and rerun setup.</p>
                 <p className="mt-2">When setup opens the verified wallpaper test profile, select it under <strong>System Settings → General → Device Management → Downloaded</strong>, review it, and click <strong>Install</strong>. Authenticate if prompted. Older versions of macOS use <strong>System Preferences → Profiles</strong>. <a className={link} href="https://support.apple.com/en-gb/guide/mac-help/mh35561/mac">Apple’s profile installation guide</a></p>
               </>

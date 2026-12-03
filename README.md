@@ -2,7 +2,7 @@
 
 Self-hosted, **agentless** desktop wallpaper management for an organization's Windows PCs and MacBooks.
 
-**Version 1.5.1** adds guided installation of the removable MacBook wallpaper test profile. About, Change Log, and the setup terminals show the installed version.
+**Version 1.5.2** adds dry-run, structured logs, a setup lock, and download retries to MacBook setup. About, Change Log, and the setup terminals show the installed version.
 
 The server uses ping replies and its ARP cache to populate **Network inventory** for the configured IPv4 ranges.
 Inventory shows each host's address, available MAC address and hostname, and an estimated operating system.
@@ -56,6 +56,20 @@ in Sharing settings and rerun the script with your existing Terminal permissions
 print their public discovery marker when setup completes.
 
 The current MacBook setup command also downloads, verifies, and opens the removable wallpaper test profile. Select it in **System Settings → General → Device Management**, then review it and click **Install**. On older versions of macOS, use **System Preferences → Profiles**. [Apple's profile installation guide](https://support.apple.com/en-gb/guide/mac-help/mh35561/mac)
+
+### MacBook setup options
+
+Append `--dry-run` to the MacBook command in Push Settings to preview changes. To use a downloaded copy, run `sudo /bin/bash macos.sh --help` for the options and exit codes. Logs go to stderr and finish with runtime, processed, skipped, planned, error, and exit counts. Use the same lock directory for every setup run on a Mac.
+
+| Option | Optional environment default | Built-in default |
+| --- | --- | --- |
+| `--ssh-config` | `WW_MAC_SETUP_SSH_CONFIG` | `/etc/ssh/sshd_config` |
+| `--lock-dir` | `WW_MAC_SETUP_LOCK_DIR` | `/var/db/wallpaperwizard-macos-setup.lock` |
+| `--wallpaper-profile` | `WW_MAC_SETUP_PROFILE_URL` | Setup only. Push Settings supplies the profile URL. |
+| `--profile-dir` | `WW_MAC_SETUP_PROFILE_DIR` | The invoking user's `~/Library/Caches/WallpaperWizard` |
+| `--attempts` | `WW_MAC_SETUP_ATTEMPTS` | `4`, including the initial attempt |
+
+The script uses the Bash and system utilities included with macOS and requires `sudo` plus a local `ithelpdesk` administrator. Profile staging also needs HTTP(S) access to the setup server. The URL cannot contain credentials, a query, or a fragment. The cache holds the verified profile for manual installation. After a forced kill, verify that no setup is running before removing an empty stale lock directory.
 
 Setup commands prefer the server's IPv4 address on a configured client network. Open the dashboard using an address that the devices can reach. Set `WW_SETUP_BASE_URL` to an alternate origin if your deployment needs one. Use HTTPS for a
 public deployment and route `/setup/windows.ps1`, `/setup/macos.sh`, and `/setup/macos-wallpaper-test.mobileconfig` to the WallpaperWizard server.

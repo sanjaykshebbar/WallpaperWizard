@@ -55,14 +55,14 @@ test("MacBook setup verifies the removable test profile before opening it", () =
   assert.ok(profile.includes("<key>PayloadRemovalDisallowed</key>\n  <false/>"));
   assert.ok(setup.includes(`profile_sha256='${hash}'`));
   const verify = setup.indexOf('"$downloaded_sha256" = "$profile_sha256"');
-  assert.ok(verify >= 0 && verify < setup.indexOf('/usr/bin/open "$profile_file"'));
+  assert.ok(verify >= 0 && verify < setup.indexOf('open_desktop "$profile_file"'));
 });
 
 test("setup scripts report the app release version", () => {
   const windows = fs.readFileSync(new URL("../public/setup/windows.ps1", import.meta.url), "utf8");
   const macos = fs.readFileSync(new URL("../public/setup/macos.sh", import.meta.url), "utf8");
   assert.ok(windows.includes(`WallpaperWizard Windows setup v${version}`));
-  assert.ok(macos.includes(`WallpaperWizard MacBook setup v${version}`));
+  assert.ok(macos.includes(`readonly version=${version}\n`));
 });
 
 test("pickLanIp returns the first non-internal IPv4, skipping loopback and IPv6", () => {
