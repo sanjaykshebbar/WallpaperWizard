@@ -2,10 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import net from "net";
+import fs from "node:fs";
 import ssh2 from "ssh2";
 import { resolveWallpaper } from "../src/shared/resolveWallpaper";
 import { expandScanRange } from "../src/shared/ipMatch";
-import { probeBanner, fetchHostFingerprint, pushWallpaper, unlockWallpaperStore, lockWallpaperStore } from "../devicePush";
+import { probeBanner, fetchHostFingerprint, pushWallpaper, unlockWallpaperStore, lockWallpaperStore, publishProfileWallpaper, MAC_PROFILE_WALLPAPER } from "../devicePush";
 import { bannerOs, hasPinnedKey, isMacBook } from "../src/shared/deviceDiscovery";
 import { setupDownloadUrls, setupSourceUrls, pickLanIp } from "../src/shared/setupScripts";
 import { parseArpTable, isAppleMac, guessHostOs } from "../src/shared/networkScan";
@@ -241,4 +242,12 @@ test("wallpaper files are untouched when the authenticated session fails the loc
     ssh2.Client.prototype.connect = realConnect;
     server.close();
   }
+});
+
+test("macOS push copies the image to the path the wallpaper-lock profile forces", () => {
+  const profile = fs.readFileSync(new URL("../public/setup/lock-wallpaper-macos.mobileconfig", import.meta.url), "utf8");
+  assert.ok(profile.includes(`<string>${MAC_PROFILE_WALLPAPER}</string>`)); // profile and push must agree
+  const s = publishProfileWallpaper("/Users/Shared/WallpaperWizard/wallpaper-abc.png");
+  assert.match(s, /chown root:wheel "\$2"/); // users cannot replace the forced image
+  assert.ok(s.includes(`"/Users/Shared/WallpaperWizard/wallpaper-abc.png" "${MAC_PROFILE_WALLPAPER}"`));
 });

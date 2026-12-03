@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  TEST version of public/setup/lock-wallpaper-macos.mobileconfig.
+  Differences: own identifier/UUIDs (won't clash with the real one), points at the
+  same path the tool pushes to (devicePush.ts MAC_PROFILE_WALLPAPER), and it is REMOVABLE (System Settings > General > Device Management > minus).
+-->
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.apple.desktop</string>
+      <key>PayloadIdentifier</key>
+      <string>com.wallpaperwizard.test.desktop.lock</string>
+      <key>PayloadUUID</key>
+      <string>85C7A713-DF0A-45C5-8CD3-9FEFC8B6F55B</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadEnabled</key>
+      <true/>
+      <key>PayloadDisplayName</key>
+      <string>Desktop Wallpaper (TEST lock)</string>
+      <key>override-picture-path</key>
+      <string>/Library/Desktop Pictures/WallpaperWizard.jpg</string>
+    </dict>
+  </array>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadIdentifier</key>
+  <string>com.wallpaperwizard.test.wallpaper-lock</string>
+  <key>PayloadUUID</key>
+  <string>EF92E4D0-AE2F-4A29-A6FD-71E91588BE65</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+  <key>PayloadDisplayName</key>
+  <string>WallpaperWizard — Wallpaper Lock (TEST)</string>
+  <key>PayloadDescription</key>
+  <string>TEST: forces the WallpaperWizard-pushed wallpaper and blocks changing it. Safe to remove.</string>
+  <key>PayloadOrganization</key>
+  <string>WallpaperWizard</string>
+  <key>PayloadScope</key>
+  <string>System</string>
+  <key>PayloadRemovalDisallowed</key>
+  <false/>
+</dict>
+</plist>

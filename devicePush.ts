@@ -178,6 +178,18 @@ if [ -z "$U" ] || [ "$U" = root ] || [ "$U" = loginwindow ]; then echo PENDING_L
 sudo -S -p '' launchctl asuser "$(id -u "$U")" sudo -u "$U" osascript -e 'tell application "System Events" to tell every desktop to set picture to POSIX file "${imagePath}"' && echo "APPLIED:$U"`;
 }
 
+/** Fixed path that public/setup/lock-wallpaper-macos.mobileconfig forces as the wallpaper (override-picture-path). */
+export const MAC_PROFILE_WALLPAPER = "/Library/Desktop Pictures/WallpaperWizard.jpg";
+
+/**
+ * Copies the pushed image to the profile's fixed path (root-owned, so users can't swap it) and restarts the
+ * wallpaper agents so a profile-locked Mac shows the new image now. Harmless on Macs without the profile.
+ */
+export function publishProfileWallpaper(imagePath: string): string {
+  // ImageIO reads PNG content fine under the .jpg name the profile expects.
+  return `sudo -S -p '' /bin/sh -c '/bin/cp "$1" "$2" && /usr/sbin/chown root:wheel "$2" && /bin/chmod 644 "$2" && { /usr/bin/killall WallpaperAgent Dock 2>/dev/null; true; }' _ "${imagePath}" "${MAC_PROFILE_WALLPAPER}"`;
+}
+
 // The console user's wallpaper store, across macOS versions. Locking it (root-owned + schg immutable)
 // stops the user and their WindowServer from changing the wallpaper; only root/ithelpdesk can.
 const WALLPAPER_STORES =
@@ -260,6 +272,10 @@ export async function pushWallpaper(
       await exec(client, `mkdir -p ${MAC_DIR} && chmod 755 ${MAC_DIR} && rm -f ${MAC_DIR}/wallpaper-*`);
       await upload(client, imagePath, image.data);
       await exec(client, `chmod 644 ${imagePath}`);
+      const published = await exec(client, publishProfileWallpaper(imagePath), password + "\n");
+      if (published.code !== 0) {
+        return { ok: false, applied: false, os, hostname, message: `Could not update ${MAC_PROFILE_WALLPAPER}: ${(published.stderr || `exit code ${published.code}`).slice(0, 200)}` };
+      }
       // Lock the wallpaper to ithelpdesk/root: unlock the store, apply, then re-lock it (immutable).
       await exec(client, unlockWallpaperStore(), password + "\n");
       let res;
