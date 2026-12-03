@@ -3,7 +3,7 @@
 param([string]$ServerAddress)
 
 $ErrorActionPreference = 'Stop'
-$activity = 'WallpaperWizard Windows setup v1.5.0'
+$activity = 'WallpaperWizard Windows setup v1.5.1'
 $discoveryMarker = 'WW_WINDOWS_SHA256_7bd18925be67c4757a7dd7c9d4143179a406acd51120ae404b03a8c5d7daa69a'
 
 function Show-WallpaperWizardStep {

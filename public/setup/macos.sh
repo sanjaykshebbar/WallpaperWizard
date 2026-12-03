@@ -4,9 +4,20 @@
 set -euo pipefail
 
 discovery_marker='WW_MACOS_SHA256_987ead801447509838f013e86c3cefee3ea3a8f02593f3dcf342937ca9071bb1'
+profile_sha256='135c91be983e46721bbc26c7e188287eee0599f4c932a10c84d543da2741abe9'
+profile_url=''
 
 step() { printf '\n[%s/4] %s\n' "$1" "$2"; }
 fail() { printf '\nSetup stopped. %s\n' "$1" >&2; exit 1; }
+
+if [ "$#" -ne 0 ]; then
+  [ "$#" -eq 2 ] && [ "$1" = --wallpaper-profile ] ||
+    fail 'Usage: sudo bash macos.sh [--wallpaper-profile URL]'
+  case "$2" in
+    http://*|https://*) profile_url=$2 ;;
+    *) fail 'Use the profile URL from the WallpaperWizard setup command.' ;;
+  esac
+fi
 
 configure_discovery_marker() (
   config=/etc/ssh/sshd_config
@@ -31,7 +42,43 @@ configure_discovery_marker() (
   /bin/mv -f "$candidate" "$config" || fail 'Could not apply the discovery marker.'
 )
 
-printf 'WallpaperWizard MacBook setup v1.5.0\n'
+stage_wallpaper_profile() (
+  if [ -z "${SUDO_USER:-}" ] || [ "${SUDO_UID:-0}" = 0 ]; then
+    printf '%s\n' 'Run the setup command with sudo from your signed-in Mac desktop account.' >&2
+    return 1
+  fi
+
+  profile_dir=$(/usr/bin/sudo -u "$SUDO_USER" -- /usr/bin/mktemp -d /tmp/WallpaperWizard-profile.XXXXXX) ||
+    return 1
+  profile_file="$profile_dir/WallpaperWizard-Test.mobileconfig"
+  keep_profile=0
+  trap 'if [ "$keep_profile" = 0 ]; then
+    /usr/bin/sudo -u "$SUDO_USER" -- /bin/rm -f "$profile_file"
+    /usr/bin/sudo -u "$SUDO_USER" -- /bin/rmdir "$profile_dir"
+  fi' EXIT
+
+  /usr/bin/sudo -u "$SUDO_USER" -- /usr/bin/curl --fail --silent --show-error --proto '=http,https' \
+    --connect-timeout 10 --max-time 30 --max-filesize 65536 --output "$profile_file" -- "$profile_url" ||
+    return 1
+  downloaded_sha256=$(/usr/bin/sudo -u "$SUDO_USER" -- /usr/bin/shasum -a 256 "$profile_file" |
+    /usr/bin/awk '{print $1}') || return 1
+  if ! [ "$downloaded_sha256" = "$profile_sha256" ]; then
+    printf '%s\n' 'The downloaded wallpaper test profile failed verification.' >&2
+    return 1
+  fi
+  keep_profile=1
+
+  if ! /bin/launchctl asuser "$SUDO_UID" /usr/bin/sudo -u "$SUDO_USER" -- /usr/bin/open "$profile_file"; then
+    printf 'Open this profile from your signed-in desktop: %s\n' "$profile_file"
+  else
+    printf 'Opened the verified wallpaper test profile: %s\n' "$profile_file"
+  fi
+  printf '%s\n' \
+    'Open System Settings > General > Device Management (System Preferences > Profiles on older macOS versions).' \
+    'Select the downloaded WallpaperWizard test profile, review it, click Install, and authenticate when prompted.'
+)
+
+printf 'WallpaperWizard MacBook setup v1.5.1\n'
 printf 'This prepares the MacBook for wallpaper management over SSH.\n'
 
 step 1 'Checking macOS, hardware model, and administrator access'
@@ -95,7 +142,13 @@ printf 'Remote Login is on. Verify ithelpdesk is allowed under its Sharing setti
 step 3 'Configuring the MacBook discovery marker'
 configure_discovery_marker
 
-step 4 'MacBook setup complete'
+step 4 'Preparing the wallpaper test profile'
+if [ -n "$profile_url" ]; then
+  stage_wallpaper_profile || fail 'SSH setup is complete. Run the current command from Push Settings again to retry loading the test profile.'
+else
+  printf '%s\n' 'Use the current command in Push Settings to open the wallpaper test profile.'
+fi
+printf '\nMacBook SSH setup complete.\n'
 printf '\nDiscovery marker: %s\n\n' "$discovery_marker"
 printf '1. In Push Settings, save the ithelpdesk password and a network range that includes this MacBook.\n'
 printf '2. In Devices, select Scan now and approve this MacBook when it appears.\n'
