@@ -1,155 +1,395 @@
 #!/bin/bash
-# Description: Enable Remote Login and advertise the WallpaperWizard MacBook discovery marker.
-# Run once in Terminal with sudo. The script contains no credentials.
+# WallpaperWizard MacBook setup. Compatible with the Bash included with macOS.
 set -euo pipefail
+export LC_ALL=C
+umask 077
 
-discovery_marker='WW_MACOS_SHA256_987ead801447509838f013e86c3cefee3ea3a8f02593f3dcf342937ca9071bb1'
-profile_sha256='135c91be983e46721bbc26c7e188287eee0599f4c932a10c84d543da2741abe9'
-profile_url=''
+readonly version=1.5.2
+readonly device_account=ithelpdesk
+readonly discovery_marker='WW_MACOS_SHA256_987ead801447509838f013e86c3cefee3ea3a8f02593f3dcf342937ca9071bb1'
+readonly profile_id='com.wallpaperwizard.test.wallpaper-lock'
+readonly profile_sha256='135c91be983e46721bbc26c7e188287eee0599f4c932a10c84d543da2741abe9'
 
-step() { printf '\n[%s/4] %s\n' "$1" "$2"; }
-fail() { printf '\nSetup stopped. %s\n' "$1" >&2; exit 1; }
+ssh_config=${WW_MAC_SETUP_SSH_CONFIG:-/etc/ssh/sshd_config}
+lock_dir=${WW_MAC_SETUP_LOCK_DIR:-/var/db/wallpaperwizard-macos-setup.lock}
+profile_url=${WW_MAC_SETUP_PROFILE_URL:-}
+profile_dir=${WW_MAC_SETUP_PROFILE_DIR:-}
+attempts=${WW_MAC_SETUP_ATTEMPTS:-4}
+dry_run=0
+processed=0 skipped=0 planned=0 errors=0
+lock_owned=0 config_temp='' profile_temp='' desktop_user='' desktop_uid=''
+remote_login='' ssh_addendum='' needs_keys=0
 
-if [ "$#" -ne 0 ]; then
-  [ "$#" -eq 2 ] && [ "$1" = --wallpaper-profile ] ||
-    fail 'Usage: sudo bash macos.sh [--wallpaper-profile URL]'
-  case "$2" in
-    http://*|https://*) profile_url=$2 ;;
-    *) fail 'Use the profile URL from the WallpaperWizard setup command.' ;;
-  esac
-fi
+log() {
+  printf '%s | %s | %s\n' "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1" "$2" >&2
+}
 
-configure_discovery_marker() (
-  config=/etc/ssh/sshd_config
-  [ -f "$config" ] && [ ! -L "$config" ] ||
-    fail 'Ask your Mac administrator to add the discovery marker to the active SSH configuration.'
+fail() {
+  errors=$((errors + 1))
+  log ERROR "$2"
+  exit "$1"
+}
 
-  /usr/bin/ssh-keygen -A || fail 'Could not generate any missing SSH host keys.'
-  effective=$(/usr/sbin/sshd -T -f "$config") || fail 'Could not read the active SSH configuration.'
-  addendum=$(printf '%s\n' "$effective" | /usr/bin/sed -n 's/^versionaddendum //p')
-  case " $addendum " in *" $discovery_marker "*) exit 0 ;; esac
+desktop_run() { /usr/bin/sudo -n -H -u "$desktop_user" -- "$@"; }
 
-  candidate=$(/usr/bin/mktemp /etc/ssh/.wallpaperwizard-sshd.XXXXXX)
-  trap '/bin/rm -f "$candidate"' EXIT
-  /bin/cp -p "$config" "$candidate" || fail 'Could not stage the SSH configuration.'
-  {
-    printf '# WallpaperWizard discovery\nVersionAddendum %s' "$discovery_marker"
-    if [ -n "$addendum" ] && [ "$addendum" != none ]; then printf ' %s' "$addendum"; fi
-    printf '\n\n'
-    /bin/cat "$config"
-  } > "$candidate"
-  /usr/sbin/sshd -t -f "$candidate" || fail 'SSH rejected the proposed discovery setting. Check the sshd configuration.'
-  /bin/mv -f "$candidate" "$config" || fail 'Could not apply the discovery marker.'
-)
-
-stage_wallpaper_profile() (
-  if [ -z "${SUDO_USER:-}" ] || [ "${SUDO_UID:-0}" = 0 ]; then
-    printf '%s\n' 'Run the setup command with sudo from your signed-in Mac desktop account.' >&2
-    return 1
+cleanup() {
+  local status=$?
+  trap - EXIT
+  trap '' INT HUP TERM
+  if [[ -n "$profile_temp" ]] && ! desktop_run /bin/rm -f "$profile_temp"; then
+    log ERROR 'Unable to clean up the profile download.'
+    errors=$((errors + 1))
+    if (( status == 0 )); then status=6; fi
   fi
-
-  profile_dir=$(/usr/bin/sudo -u "$SUDO_USER" -- /usr/bin/mktemp -d /tmp/WallpaperWizard-profile.XXXXXX) ||
-    return 1
-  profile_file="$profile_dir/WallpaperWizard-Test.mobileconfig"
-  keep_profile=0
-  trap 'if [ "$keep_profile" = 0 ]; then
-    /usr/bin/sudo -u "$SUDO_USER" -- /bin/rm -f "$profile_file"
-    /usr/bin/sudo -u "$SUDO_USER" -- /bin/rmdir "$profile_dir"
-  fi' EXIT
-
-  /usr/bin/sudo -u "$SUDO_USER" -- /usr/bin/curl --fail --silent --show-error --proto '=http,https' \
-    --connect-timeout 10 --max-time 30 --max-filesize 65536 --output "$profile_file" -- "$profile_url" ||
-    return 1
-  downloaded_sha256=$(/usr/bin/sudo -u "$SUDO_USER" -- /usr/bin/shasum -a 256 "$profile_file" |
-    /usr/bin/awk '{print $1}') || return 1
-  if ! [ "$downloaded_sha256" = "$profile_sha256" ]; then
-    printf '%s\n' 'The downloaded wallpaper test profile failed verification.' >&2
-    return 1
+  if [[ -n "$config_temp" ]] && ! /bin/rm -f "$config_temp"; then
+    log ERROR 'Unable to clean up the SSH configuration candidate.'
+    errors=$((errors + 1))
+    if (( status == 0 )); then status=5; fi
   fi
-  keep_profile=1
-
-  if ! /bin/launchctl asuser "$SUDO_UID" /usr/bin/sudo -u "$SUDO_USER" -- /usr/bin/open "$profile_file"; then
-    printf 'Open this profile from your signed-in desktop: %s\n' "$profile_file"
-  else
-    printf 'Opened the verified wallpaper test profile: %s\n' "$profile_file"
+  if (( lock_owned )) && ! /bin/rmdir "$lock_dir"; then
+    log ERROR 'Unable to release the setup lock.'
+    errors=$((errors + 1))
+    if (( status == 0 )); then status=4; fi
   fi
-  printf '%s\n' \
-    'Open System Settings > General > Device Management (System Preferences > Profiles on older macOS versions).' \
-    'Select the downloaded WallpaperWizard test profile, review it, click Install, and authenticate when prompted.'
-)
+  if (( status != 0 && errors == 0 )); then
+    log ERROR "Setup interrupted or failed unexpectedly (exit $status)."
+    errors=1
+  fi
+  log INFO "summary runtime_seconds=$SECONDS processed=$processed skipped=$skipped planned=$planned errors=$errors exit_code=$status"
+  exit "$status"
+}
 
-printf 'WallpaperWizard MacBook setup v1.5.1\n'
-printf 'This prepares the MacBook for wallpaper management over SSH.\n'
+usage() {
+  /bin/cat <<'HELP'
+WallpaperWizard MacBook setup v1.5.2
 
-step 1 'Checking macOS, hardware model, and administrator access'
-[ "$(uname -s)" = Darwin ] || fail 'Run this script in Terminal on the MacBook you want to enroll.'
-[ "$(id -u)" -eq 0 ] || fail 'Run the setup command with sudo, as shown in Push Settings.'
+Usage: sudo /bin/bash macos.sh [options]
 
-if ! model=$(/usr/sbin/system_profiler SPHardwareDataType -xml | /usr/bin/xmllint --nonet \
-    --xpath 'string((//key[.="machine_name"]/following-sibling::string[1])[1])' -); then
-  fail 'Could not read the hardware model. Verify the Mac model in Apple menu > About This Mac.'
-fi
-case "$model" in
-  MacBook|MacBook\ *) printf 'Detected %s.\n' "$model" ;;
-  *) fail "WallpaperWizard enrolls MacBook models. Detected model: ${model:-unknown}." ;;
-esac
+  --dry-run                Inspect the Mac and preview changes without applying them.
+  --wallpaper-profile URL  Stage the verified removable test profile (optional).
+  --ssh-config PATH        OpenSSH config (default: /etc/ssh/sshd_config).
+  --lock-dir PATH          Setup lock directory (default: /var/db/wallpaperwizard-macos-setup.lock).
+  --profile-dir PATH       Profile cache (default: invoking user's ~/Library/Caches/WallpaperWizard).
+  --attempts N             Profile download attempts, 1–6 (default: 4).
+  --help                   Show usage.
+  --version                Show the setup version.
 
-if ! local_uid=$(/usr/bin/dscl /Local/Default -read /Users/ithelpdesk UniqueID 2>/dev/null |
-    /usr/bin/awk '$1 == "UniqueID:" { print $2 }'); then
-  fail 'WallpaperWizard requires a local account named ithelpdesk. Ask your Mac administrator to configure it.'
-fi
-if [ -z "$local_uid" ] || [ "$local_uid" = 0 ] || [ "$(/usr/bin/id -u ithelpdesk)" != "$local_uid" ]; then
-  fail 'WallpaperWizard requires a local account named ithelpdesk. Ask your Mac administrator to configure it.'
-fi
-if ! /usr/bin/id -Gn ithelpdesk | /usr/bin/grep -qw admin; then
-  fail 'Give the local ithelpdesk account administrator privileges in Users & Groups, then run setup again.'
-fi
-printf 'Confirmed ithelpdesk is a local administrator.\n'
+Environment defaults: WW_MAC_SETUP_SSH_CONFIG, WW_MAC_SETUP_LOCK_DIR,
+WW_MAC_SETUP_PROFILE_URL, WW_MAC_SETUP_PROFILE_DIR, WW_MAC_SETUP_ATTEMPTS.
+CLI options take precedence. URLs with credentials, queries, or fragments are rejected.
 
-step 2 'Enabling Remote Login'
-if ! LC_ALL=C /usr/sbin/systemsetup -getremotelogin | /usr/bin/grep -Eq ':[[:space:]]*On[[:space:]]*$'; then
-  remote_login_message=$(LC_ALL=C /usr/sbin/systemsetup -setremotelogin on 2>&1) || true
-  if ! LC_ALL=C /usr/sbin/systemsetup -getremotelogin | /usr/bin/grep -Eq ':[[:space:]]*On[[:space:]]*$'; then
-    if [ -n "$remote_login_message" ]; then
-      printf '%s\n' "$remote_login_message" >&2
-    fi
-    case "$remote_login_message" in
-      *'Full Disk Access'*)
-        printf '%s\n' \
-          'macOS requires an administrator to approve Full Disk Access for Terminal.' \
-          'Open Full Disk Access manually from System Settings > Privacy & Security if needed.' \
-          'Enable Terminal, authenticate when prompted, then quit and reopen Terminal before running setup again.' \
-          'You can also turn on Remote Login directly in Sharing settings and rerun setup with the current Terminal permissions.' >&2
-        if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_UID:-0}" -ne 0 ]; then
-          case "$(/usr/bin/sw_vers -productVersion)" in
-            10.*|11.*|12.*)
-              settings_url='x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'
-              ;;
-            *)
-              settings_url='x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles'
-              ;;
-          esac
-          /bin/launchctl asuser "$SUDO_UID" /usr/bin/sudo -u "$SUDO_USER" -- /usr/bin/open "$settings_url" ||
-            printf '%s\n' 'Could not open the Settings window. Open Full Disk Access manually.' >&2
-        fi
+Requires a MacBook, macOS system tools, sudo, and a local ithelpdesk
+administrator. For profile staging, run sudo from your signed-in desktop account.
+Complete profile installation in Device Management using macOS's approval dialog.
+
+Exit codes: 0 success, 2 invalid arguments, 3 failed preflight, 4 lock error,
+5 SSH setup error, 6 profile error. Signals use their standard shell exit codes.
+HELP
+}
+
+parse_options() {
+  while (( $# )); do
+    case "$1" in
+      --help) usage; exit 0 ;;
+      --version) printf '%s\n' "$version"; exit 0 ;;
+      --dry-run) dry_run=1; shift; continue ;;
+      --wallpaper-profile|--ssh-config|--lock-dir|--profile-dir|--attempts)
+        [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail 2 'A setup option is missing its value. Run with --help.'
+        case "$1" in
+          --wallpaper-profile) profile_url=$2 ;;
+          --ssh-config) ssh_config=$2 ;;
+          --lock-dir) lock_dir=$2 ;;
+          --profile-dir) profile_dir=$2 ;;
+          --attempts) attempts=$2 ;;
+        esac
+        shift 2
         ;;
+      *) fail 2 'Unknown setup option. Run with --help.' ;;
     esac
-    fail 'Turn on Remote Login in System Settings > General > Sharing, allow your device administrator account, then run setup again.'
+  done
+}
+
+absolute_path() { [[ "$1" == /* && "$1" != / && ! "$1" =~ [[:cntrl:]] ]]; }
+
+require_tools() {
+  local tool
+  for tool in "$@"; do
+    [[ -x "$tool" ]] || fail 3 "Missing macOS system tool: ${tool##*/}."
+  done
+}
+
+secure_system_path() {
+  local name=${1##*/} parent=${1%/*} physical current metadata mode
+  [[ -n "$name" && "$name" != . && "$name" != .. ]] || return 1
+  physical=$(cd -P -- "${parent:-/}" && pwd -P) || return 1
+  current=$physical
+  while :; do
+    metadata=$(/usr/bin/stat -f '%u:%Lp' "$current") || return 1
+    [[ "$metadata" =~ ^0:([0-7]{3,4})$ ]] || return 1
+    mode=${BASH_REMATCH[1]}
+    (( (8#$mode & 022) == 0 )) || return 1
+    [[ "$current" == / ]] && break
+    current=${current%/*}
+    current=${current:-/}
+  done
+  printf '%s/%s\n' "${physical%/}" "$name"
+}
+
+validate_options() {
+  [[ "$attempts" =~ ^[1-6]$ ]] || fail 2 'Download attempts must be an integer from 1 to 6.'
+  if ! absolute_path "$ssh_config" || ! absolute_path "$lock_dir"; then
+    fail 2 'The SSH config and lock directory must be absolute paths.'
   fi
-fi
-printf 'Remote Login is on. Verify ithelpdesk is allowed under its Sharing settings.\n'
+  if [[ -n "$profile_dir" ]]; then
+    absolute_path "$profile_dir" || fail 2 'The profile cache directory must be an absolute path.'
+  fi
+  if [[ -n "$profile_url" ]]; then
+    local url_pattern='^https?://([A-Za-z0-9.-]+|\[[A-Fa-f0-9:.]+\])(:[0-9]{1,5})?/[^[:space:][:cntrl:]?#]*$'
+    [[ "$profile_url" =~ $url_pattern ]] ||
+      fail 2 'Use an HTTP(S) profile URL with no credentials, query, or fragment.'
+  fi
+}
 
-step 3 'Configuring the MacBook discovery marker'
-configure_discovery_marker
+preflight() {
+  local model uid identity
+  [[ "$(/usr/bin/uname -s)" == Darwin && "$(/usr/bin/id -u)" == 0 ]] ||
+    fail 3 'Run setup with sudo in Terminal on the MacBook you want to enroll.'
+  require_tools /usr/sbin/system_profiler /usr/sbin/systemsetup /usr/sbin/sshd \
+    /usr/bin/ssh-keygen /usr/bin/xmllint /usr/bin/dscl /usr/bin/stat /usr/bin/mktemp
+  ssh_config=$(secure_system_path "$ssh_config") ||
+    fail 3 'The SSH config must be in an administrator-owned directory with secure permissions.'
+  lock_dir=$(secure_system_path "$lock_dir") ||
+    fail 3 'The lock must be in an administrator-owned directory with secure permissions.'
+  [[ -f "$ssh_config" && ! -L "$ssh_config" && "$(/usr/bin/stat -f '%u:%Lp' "$ssh_config")" =~ ^0:([0-7]{3,4})$ ]] ||
+    fail 3 'The SSH config must be a regular root-owned file.'
+  local config_mode=${BASH_REMATCH[1]}
+  (( (8#$config_mode & 022) == 0 )) || fail 3 'The SSH config is writable by other accounts.'
 
-step 4 'Preparing the wallpaper test profile'
-if [ -n "$profile_url" ]; then
-  stage_wallpaper_profile || fail 'SSH setup is complete. Run the current command from Push Settings again to retry loading the test profile.'
-else
-  printf '%s\n' 'Use the current command in Push Settings to open the wallpaper test profile.'
+  model=$(/usr/sbin/system_profiler SPHardwareDataType -xml 2>/dev/null |
+    /usr/bin/xmllint --nonet --xpath \
+      'string((//key[.="machine_name"]/following-sibling::string[1])[1])' - 2>/dev/null) ||
+    fail 3 'Unable to determine the Mac model.'
+  case "$model" in MacBook|MacBook\ *) ;; *) fail 3 'WallpaperWizard setup requires a MacBook.' ;; esac
+
+  uid=$(/usr/bin/dscl /Local/Default -read "/Users/$device_account" UniqueID 2>/dev/null |
+    /usr/bin/awk '$1 == "UniqueID:" { print $2 }') ||
+    fail 3 'The local ithelpdesk administrator account is missing.'
+  identity=$(/usr/bin/id -u "$device_account" 2>/dev/null) ||
+    fail 3 'The local ithelpdesk administrator account is unavailable.'
+  [[ "$uid" =~ ^[1-9][0-9]*$ && "$identity" == "$uid" ]] ||
+    fail 3 'The login account must resolve to the local ithelpdesk account.'
+  /usr/bin/id -Gn "$device_account" | /usr/bin/awk '{for(i=1;i<=NF;i++) if ($i=="admin") found=1} END{exit !found}' ||
+    fail 3 'The local ithelpdesk account must belong to the administrators group.'
+
+  desktop_user=${SUDO_USER:-}
+  desktop_uid=${SUDO_UID:-}
+  if [[ -n "$desktop_user" && "$desktop_uid" =~ ^[1-9][0-9]*$ ]] &&
+    [[ "$(/usr/bin/id -u "$desktop_user" 2>/dev/null)" == "$desktop_uid" ]]; then
+    :
+  else
+    desktop_user='' desktop_uid=''
+  fi
+  if [[ -n "$profile_url" ]]; then
+    require_tools /usr/bin/curl /usr/bin/shasum /usr/bin/profiles /usr/bin/sudo /bin/launchctl /usr/bin/open
+    [[ -n "$desktop_user" ]] || fail 3 'Run profile setup with sudo from your signed-in desktop account.'
+    if [[ -z "$profile_dir" ]]; then
+      local home_dir
+      home_dir=$(desktop_run /usr/bin/printenv HOME) ||
+        fail 3 'Unable to resolve the desktop account home directory.'
+      absolute_path "$home_dir" || fail 3 'The desktop home directory is invalid.'
+      profile_dir="$home_dir/Library/Caches/WallpaperWizard"
+    fi
+  fi
+}
+
+read_remote_login() {
+  local state
+  state=$(/usr/sbin/systemsetup -getremotelogin 2>/dev/null) ||
+    fail 5 'Unable to read the Remote Login state.'
+  if [[ "$state" =~ :[[:space:]]*On[[:space:]]*$ ]]; then
+    remote_login=on
+  elif [[ "$state" =~ :[[:space:]]*Off[[:space:]]*$ ]]; then
+    remote_login=off
+  else
+    fail 5 'Remote Login returned an unrecognized state.'
+  fi
+}
+
+read_sshd() {
+  local effective
+  if effective=$(/usr/sbin/sshd -T -f "$ssh_config" 2>&1); then
+    ssh_addendum=$(printf '%s\n' "$effective" | /usr/bin/sed -n 's/^versionaddendum //p')
+    needs_keys=0
+  elif [[ "$effective" == *'no hostkeys available'* ]]; then
+    needs_keys=1
+  else
+    fail 5 'Unable to read the active SSH settings. Validate them with sshd -t.'
+  fi
+}
+
+skip() { skipped=$((skipped + 1)); log INFO "$1"; }
+plan() { planned=$((planned + 1)); log PLAN "$1"; }
+done_step() { processed=$((processed + 1)); log INFO "$1"; }
+
+open_desktop() {
+  [[ -n "$desktop_user" ]] &&
+    /bin/launchctl asuser "$desktop_uid" /usr/bin/sudo -n -u "$desktop_user" -- /usr/bin/open "$1" >/dev/null 2>&1
+}
+
+enable_remote_login() {
+  if [[ "$remote_login" == on ]]; then
+    skip 'Remote Login is already enabled.'
+  elif (( dry_run )); then
+    plan 'Enable Remote Login. Open the Full Disk Access settings only if macOS requests approval.'
+  else
+    local result settings_url
+    result=$(/usr/sbin/systemsetup -setremotelogin on 2>&1) || true
+    if [[ "$result" == *'Full Disk Access'* ]]; then
+      case "$(/usr/bin/sw_vers -productVersion)" in
+        10.*|11.*|12.*) settings_url='x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles' ;;
+        *) settings_url='x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles' ;;
+      esac
+      open_desktop "$settings_url" || true
+      fail 5 'Approve Terminal in Privacy & Security > Full Disk Access, then relaunch Terminal and rerun setup. Remote Login can also be enabled in Sharing settings.'
+    fi
+    read_remote_login
+    [[ "$remote_login" == on ]] ||
+      fail 5 'Remote Login is still off. Enable it in System Settings > General > Sharing and allow ithelpdesk.'
+    done_step 'Enabled Remote Login. Confirm ithelpdesk is allowed in Sharing settings.'
+  fi
+}
+
+configure_discovery_marker() {
+  if (( needs_keys && !dry_run )); then
+    /usr/bin/ssh-keygen -A >/dev/null 2>&1 || fail 5 'Unable to generate missing SSH host keys.'
+    read_sshd
+    (( needs_keys == 0 )) || fail 5 'No usable SSH host keys are available.'
+  fi
+  case " $ssh_addendum " in
+    *" $discovery_marker "*) skip 'SSH already advertises the WallpaperWizard discovery marker.'; return ;;
+  esac
+  if (( dry_run )); then
+    plan 'Generate missing SSH host keys if needed, validate a temporary discovery configuration, and replace the SSH config atomically.'
+    return
+  fi
+  config_temp=$(/usr/bin/mktemp "${ssh_config%/*}/.wallpaperwizard-sshd.XXXXXX") ||
+    fail 5 'Unable to create a temporary SSH config.'
+  /bin/cp -p "$ssh_config" "$config_temp" || fail 5 'Unable to preserve the SSH config permissions.'
+  if ! {
+    printf '# WallpaperWizard discovery\nVersionAddendum %s' "$discovery_marker"
+    if [[ -n "$ssh_addendum" && "$ssh_addendum" != none ]]; then printf ' %s' "$ssh_addendum"; fi
+    printf '\n\n'
+    /bin/cat "$ssh_config"
+  } > "$config_temp"; then
+    fail 5 'Unable to write the candidate SSH config.'
+  fi
+  /usr/sbin/sshd -t -f "$config_temp" >/dev/null 2>&1 || fail 5 'SSH rejected the candidate configuration. The original config is intact.'
+  /bin/mv -f "$config_temp" "$ssh_config" || fail 5 'Unable to activate the validated SSH config.'
+  config_temp=''
+  done_step 'Configured the WallpaperWizard SSH discovery marker.'
+}
+
+profile_installed() {
+  local listing
+  if ! listing=$(/usr/bin/profiles list -type configuration 2>&1); then
+    [[ "$listing" == *'no configuration profiles'* ]] && return 1
+    return 2
+  fi
+  printf '%s\n' "$listing" | /usr/bin/awk -v id="$profile_id" '$NF == id {found=1} END{exit !found}'
+}
+
+verify_profile() {
+  local downloaded_sha256
+  downloaded_sha256=$(desktop_run /usr/bin/shasum -a 256 "$1" 2>/dev/null |
+    /usr/bin/awk '{print $1}') || return 1
+  [[ "$downloaded_sha256" = "$profile_sha256" ]]
+}
+
+download_profile() {
+  local attempt=1 code status delay
+  while (( attempt <= attempts )); do
+    status=0
+    code=$(desktop_run /usr/bin/curl -q --fail --silent --proto '=http,https' \
+      --connect-timeout 8 --max-time 20 --max-filesize 65536 --write-out '%{http_code}' \
+      --output "$profile_temp" -- "$profile_url" 2>/dev/null) || status=$?
+    if [[ "$status" == 0 && "$code" == 200 ]]; then return 0; fi
+    case "$status:$code" in
+      5:*|6:*|7:*|18:*|28:*|35:*|52:*|55:*|56:*|22:408|22:429|22:500|22:502|22:503|22:504) ;;
+      *) fail 6 "Profile download failed (curl=$status HTTP=${code:-unknown})." ;;
+    esac
+    (( attempt < attempts )) || fail 6 "Profile download exhausted $attempts attempts (curl=$status HTTP=${code:-unknown})."
+    delay=$(printf '%s.%03d' "$((1 << (attempt - 1)))" "$((RANDOM % 1000))")
+    log WARN "Transient profile download failure (attempt $attempt/$attempts). Retrying in ${delay}s."
+    /bin/sleep "$delay"
+    attempt=$((attempt + 1))
+  done
+}
+
+stage_wallpaper_profile() {
+  if [[ -z "$profile_url" ]]; then
+    skip 'Wallpaper profile staging was not requested.'
+    return
+  fi
+  local installed_status=0 profile_file="$profile_dir/WallpaperWizard-Test.mobileconfig"
+  profile_installed || installed_status=$?
+  case "$installed_status" in
+    0) skip 'The removable WallpaperWizard test profile is already installed.'; return ;;
+    1) ;;
+    *) fail 6 'Unable to check the installed configuration profiles.' ;;
+  esac
+  if desktop_run /bin/test -f "$profile_file" && verify_profile "$profile_file"; then
+    skip 'The verified test profile is already staged.'
+    log INFO "Open the cached profile from your desktop if needed: $profile_file"
+  elif (( dry_run )); then
+    plan 'Create the desktop user cache, download and verify the test profile, then open it for manual approval.'
+    return
+  else
+    desktop_run /bin/mkdir -p -m 700 "$profile_dir" || fail 6 'Unable to create the profile cache directory.'
+    profile_temp=$(desktop_run /usr/bin/mktemp "$profile_dir/.profile.XXXXXX") ||
+      fail 6 'Unable to create a temporary profile file.'
+    download_profile
+    verify_profile "$profile_temp" || fail 6 'The downloaded wallpaper test profile failed verification.'
+    desktop_run /bin/mv -fh "$profile_temp" "$profile_file" || fail 6 'Unable to stage the verified test profile.'
+    profile_temp=''
+    if open_desktop "$profile_file"; then
+      done_step 'Opened the verified test profile for review.'
+    else
+      done_step 'Staged the verified test profile.'
+      log WARN "Open the staged profile from your signed-in desktop: $profile_file"
+    fi
+  fi
+  log INFO 'Finish in System Settings > General > Device Management. Review the test profile, click Install, and authenticate if prompted.'
+}
+
+main() {
+  parse_options "$@"
+  validate_options
+  preflight
+  log INFO "WallpaperWizard MacBook setup v$version (dry_run=$dry_run)."
+
+  if (( dry_run == 0 )); then
+    /bin/mkdir -m 700 "$lock_dir" 2>/dev/null ||
+      fail 4 'Unable to acquire the setup lock. Check for another run before removing a stale lock.'
+    lock_owned=1
+  fi
+
+  read_remote_login
+  read_sshd
+  enable_remote_login
+  configure_discovery_marker
+  stage_wallpaper_profile
+
+  if (( dry_run )); then
+    log INFO 'Dry-run finished.'
+  else
+    log INFO 'SSH setup finished. In WallpaperWizard, save the ithelpdesk password and scan the configured ranges.'
+  fi
+}
+
+if [[ "${BASH_SOURCE[0]:-}" == "$0" || -z "${BASH_SOURCE[0]:-}" ]]; then
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
+  trap 'exit 143' TERM
+  main "$@"
 fi
-printf '\nMacBook SSH setup complete.\n'
-printf '\nDiscovery marker: %s\n\n' "$discovery_marker"
-printf '1. In Push Settings, save the ithelpdesk password and a network range that includes this MacBook.\n'
-printf '2. In Devices, select Scan now and approve this MacBook when it appears.\n'
-printf '3. Keep a user signed in for a wallpaper push. Allow System Events if macOS prompts.\n'
