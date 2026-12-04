@@ -601,7 +601,7 @@ function scheduleCycles() {
   }, minutes * 60_000);
 }
 
-function serveSetupAsset(source: string, contentType = "text/plain"): express.RequestHandler {
+function serveSetupAsset(source: string, contentType = "text/plain", downloadName?: string): express.RequestHandler {
   let download: Promise<Buffer> | undefined;
   return async (_req, res) => {
     res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).type(contentType);
@@ -611,7 +611,9 @@ function serveSetupAsset(source: string, contentType = "text/plain"): express.Re
         return Buffer.from(await response.arrayBuffer());
       });
     try {
-      res.send(await pending);
+      const content = await pending;
+      if (downloadName) res.attachment(downloadName).type(contentType);
+      res.send(content);
     } catch {
       if (download === pending) download = undefined;
       res.status(502).type("text/plain").send("Could not download the setup file from GitHub. Try again shortly.");
@@ -636,6 +638,7 @@ async function startServer() {
   // Static files middleware for local uploaded media
   app.use("/uploads", express.static(UPLOADS_DIR));
   app.get(setupPaths.windows, serveSetupAsset(setupSourceUrls.windows));
+  app.get(setupPaths.windowsPolicy, serveSetupAsset(setupSourceUrls.windowsPolicy, "text/plain", "lock-wallpaper-windows.ps1"));
   app.get(setupPaths.macos, serveSetupAsset(setupSourceUrls.macos));
   app.get(setupPaths.macosProfile, serveSetupAsset(setupSourceUrls.macosProfile, "application/x-apple-aspen-config"));
   app.post("/setup/macos-check-in", async (req, res) => {

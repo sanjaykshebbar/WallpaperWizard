@@ -155,6 +155,37 @@ export function windowsApplyScript(imagePath: string, imageHash: string): string
   // The task runs as whoever is signed in (BUILTIN\Users, S-1-5-32-545), at once and at every logon,
   // because wallpaper is per-user and an SSH session cannot reach the user's desktop directly.
   return `$ErrorActionPreference = 'Stop'
+$source = '${imagePath}'
+$managedImage = Join-Path $env:ProgramFiles 'WallpaperWizard\\WallpaperWizard.jpg'
+$sourceHash = "$managedImage.sha256"
+if (-not (Test-Path -LiteralPath $managedImage -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $sourceHash -PathType Leaf) -or
+    (Get-Content -LiteralPath $sourceHash -Raw) -ne '${imageHash.toUpperCase()}') {
+  New-Item -ItemType Directory -Path (Split-Path -Parent $managedImage) -Force | Out-Null
+  $staged = "$managedImage.$([Guid]::NewGuid().ToString('N')).tmp"
+  try {
+    Add-Type -AssemblyName System.Drawing
+    $picture = [Drawing.Image]::FromFile($source)
+    try {
+      if ($picture.RawFormat.Guid -eq [Drawing.Imaging.ImageFormat]::Jpeg.Guid) {
+        Copy-Item -LiteralPath $source -Destination $staged
+      } else {
+        $picture.Save($staged, [Drawing.Imaging.ImageFormat]::Jpeg)
+      }
+    } finally {
+      $picture.Dispose()
+    }
+    if (Test-Path -LiteralPath $sourceHash) { Remove-Item -LiteralPath $sourceHash }
+    if (Test-Path -LiteralPath $managedImage) {
+      [IO.File]::Replace($staged, $managedImage, [NullString]::Value)
+    } else {
+      [IO.File]::Move($staged, $managedImage)
+    }
+    Set-Content -LiteralPath $sourceHash -Value '${imageHash.toUpperCase()}' -Encoding ASCII -NoNewline
+  } finally {
+    if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged }
+  }
+}
 $setter = '${WIN_DIR}\\set-wallpaper.ps1'
 @'
 $ErrorActionPreference = 'Stop'
@@ -169,6 +200,10 @@ if (-not (Test-Path -LiteralPath $image -PathType Leaf) -or (Get-FileHash -Liter
 Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class WWSpi { [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int SystemParametersInfo(int a, int b, string c, int d); }'
 Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value '10'
 Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value '0'
+$managedImage = Join-Path $env:ProgramFiles 'WallpaperWizard\\WallpaperWizard.jpg'
+$policyKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System'
+$enforced = Get-ItemProperty -LiteralPath $policyKey -Name 'Wallpaper' -ErrorAction SilentlyContinue
+if ($enforced.Wallpaper -eq $managedImage) { $image = $managedImage }
 if ([WWSpi]::SystemParametersInfo(20, 0, $image, 3) -eq 0) { throw 'Could not set the desktop wallpaper.' }
 '@ | Set-Content -Path $setter -Encoding UTF8
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \`"$setter\`""

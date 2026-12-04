@@ -3,15 +3,18 @@ import { ipMatchesEntry } from "./ipMatch";
 
 export const setupPaths = {
   windows: "/setup/windows.ps1",
+  windowsPolicy: "/setup/lock-wallpaper-windows.ps1",
   macos: "/setup/macos.sh",
   macosProfile: "/setup/macos-wallpaper-test.mobileconfig",
 };
 
 const scriptRevision = "7879d1489c4aecdbbbc8895fa2670ee2b2045cc1";
 const githubSource = `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${scriptRevision}`;
+const windowsPolicyRevision = "da5f4efbb8a8cc325c225e72bd931081866d6db8";
 
 export const setupSourceUrls: SetupDownloadUrls = {
   windows: `${githubSource}/public${setupPaths.windows}`,
+  windowsPolicy: `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${windowsPolicyRevision}/public${setupPaths.windowsPolicy}`,
   macos: `${githubSource}/public${setupPaths.macos}`,
   macosProfile: `${githubSource}/payload/lock-wallpaper-macos-test.mobileconfig`,
 };
@@ -45,6 +48,7 @@ export function setupDownloadUrls(baseUrl?: string): SetupDownloadUrls {
 
   return {
     windows: url.origin + setupPaths.windows,
+    windowsPolicy: url.origin + setupPaths.windowsPolicy,
     macos: url.origin + setupPaths.macos,
     macosProfile: url.origin + setupPaths.macosProfile,
   };

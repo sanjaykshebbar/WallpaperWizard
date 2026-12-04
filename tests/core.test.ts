@@ -25,14 +25,17 @@ test("saved device passwords remain valid for the plain and legacy local account
 test("setup commands expose only WallpaperWizard routes", () => {
   assert.deepEqual(setupDownloadUrls(), {
     windows: "/setup/windows.ps1",
+    windowsPolicy: "/setup/lock-wallpaper-windows.ps1",
     macos: "/setup/macos.sh",
     macosProfile: "/setup/macos-wallpaper-test.mobileconfig",
   });
   assert.match(setupSourceUrls.windows, /^https:\/\/raw\.githubusercontent\.com\/sanjaykshebbar\/WallpaperWizard\/[a-f0-9]{40}\/public\/setup\/windows\.ps1$/);
+  assert.match(setupSourceUrls.windowsPolicy, /\/WallpaperWizard\/[a-f0-9]{40}\/public\/setup\/lock-wallpaper-windows\.ps1$/);
   assert.match(setupSourceUrls.macos, /^https:\/\/raw\.githubusercontent\.com\/sanjaykshebbar\/WallpaperWizard\/[a-f0-9]{40}\/public\/setup\/macos\.sh$/);
   assert.match(setupSourceUrls.macosProfile, /\/WallpaperWizard\/[a-f0-9]{40}\/payload\/lock-wallpaper-macos-test\.mobileconfig$/);
   assert.deepEqual(setupDownloadUrls("https://setup.example.test/"), {
     windows: "https://setup.example.test/setup/windows.ps1",
+    windowsPolicy: "https://setup.example.test/setup/lock-wallpaper-windows.ps1",
     macos: "https://setup.example.test/setup/macos.sh",
     macosProfile: "https://setup.example.test/setup/macos-wallpaper-test.mobileconfig",
   });
@@ -345,6 +348,22 @@ test("the Windows logon task copies the wallpaper into a hidden folder in the ru
   assert.ok(script.includes("Copy-Item -LiteralPath"));
   assert.ok(script.includes("Get-FileHash -LiteralPath $image"));
   assert.ok(script.includes("SystemParametersInfo(20, 0, $image, 3)"));
+});
+
+test("Windows pushes publish the protected JPEG used by the optional desktop wallpaper policy", () => {
+  const hash = "a".repeat(64);
+  const script = windowsApplyScript("C:\\ProgramData\\WallpaperWizard\\wallpaper-abc.png", hash);
+  const policy = fs.readFileSync(new URL("../public/setup/lock-wallpaper-windows.ps1", import.meta.url), "utf8");
+  const protectedPath = "Join-Path $env:ProgramFiles 'WallpaperWizard\\WallpaperWizard.jpg'";
+  assert.ok(policy.includes(protectedPath));
+  assert.ok(script.includes(protectedPath));
+  assert.match(script, /\[Drawing\.Imaging\.ImageFormat\]::Jpeg/);
+  assert.ok(script.includes("Get-Content -LiteralPath $sourceHash"));
+  assert.ok(script.includes(hash.toUpperCase()));
+  assert.ok(policy.includes("Name 'NoChangingWallPaper' -PropertyType DWord -Value 1"));
+  assert.ok(policy.includes("Name 'Wallpaper' -PropertyType String -Value $managedImage"));
+  assert.ok(policy.includes("Name 'WallpaperStyle' -PropertyType String -Value '4'"));
+  assert.ok(policy.includes("$_.SID -ne $exemptSid"));
 });
 
 test("Windows and macOS reapply matching images and transfer changed images", async () => {

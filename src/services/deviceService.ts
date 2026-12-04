@@ -30,6 +30,7 @@ export const DeviceService = {
       ...settings,
       setupScripts: {
         windows: url(settings.setupScripts.windows),
+        windowsPolicy: url(settings.setupScripts.windowsPolicy),
         macos: url(settings.setupScripts.macos),
         macosProfile: url(settings.setupScripts.macosProfile)
       }

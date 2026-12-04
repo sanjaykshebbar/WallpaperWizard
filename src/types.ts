@@ -92,6 +92,7 @@ export interface NetworkHost {
 
 export interface SetupDownloadUrls {
   windows: string;
+  windowsPolicy: string;
   macos: string;
   macosProfile: string;
 }

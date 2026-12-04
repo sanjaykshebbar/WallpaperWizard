@@ -87,10 +87,10 @@ WallpaperWizard signs in as the local administrator `ithelpdesk` on Windows and 
 
 The setup commands check the local account and its administrator privileges before configuring discovery. **Push** reapplies the current assignment. It uploads the image when the client has no copy with a matching SHA-256 checksum.
 
-## Wallpaper locks (work in progress)
+## Wallpaper locks
 
 - **macOS payload.** The [wallpaper profile](public/setup/lock-wallpaper-macos.mobileconfig) and [removable test profile](payload/lock-wallpaper-macos-test.mobileconfig) point to `~/.wallpaper/WallpaperWizard.jpg`. Replace an older profile with the matching updated file, then push to populate the new path. To restrict removal to helpdesk, deploy through MDM and configure the helpdesk role there. [Apple profile management](https://support.apple.com/guide/deployment/intro-to-device-management-depc0aadd3fe/web)
-- **Windows policy.** The [experimental lock script](public/setup/lock-wallpaper-windows.ps1) applies **Prevent changing desktop background** to local user profiles and the default profile, with an exception for `ithelpdesk`. `-Unlock` clears the setting. Managed enforcement also needs the **Desktop Wallpaper** policy. [Microsoft policy documentation](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-controlpaneldisplay#cpl_personalization_nodesktopbackgroundui)
+- **Windows policy.** Sign in once as `ithelpdesk` and push a wallpaper to the PC. Run the [local policy script](public/setup/lock-wallpaper-windows.ps1) in elevated Windows PowerShell. It enables **Prevent changing desktop background** and **Desktop Wallpaper** for existing and future user profiles, with the local `ithelpdesk` profile exempt. Subsequent pushes update the protected `%ProgramFiles%\WallpaperWizard\WallpaperWizard.jpg` file. Run the script with `-Unlock` to remove its settings. Sign out and back in after applying or removing the policy. [Microsoft Desktop Wallpaper policy](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#wallpaper)
 
 ## Develop
 

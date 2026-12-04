@@ -94,6 +94,9 @@ export function ScriptChangeLog() {
   return (
     <Article>
       <p>The setup scripts prepare Windows PCs and MacBooks for discovery and wallpaper delivery. Use the current commands in Push Settings when configuring a device.</p>
+      <Section id="script-windows-policy" title="Windows desktop wallpaper policy">
+        <p>The Windows lock script now configures both desktop policies and uses a protected image that WallpaperWizard refreshes during pushes. <Link className={link} to="/admin/documentation#wallpaper-lock-preview">Enable or remove the Windows lock</Link></p>
+      </Section>
       <Section id="script-v1-6-0" title="v1.6.0 · MacBook setup and check-in">
         <p>MacBook setup shows a spinner in Terminal and keeps detailed step output in its log. It verifies the installed test profile, then checks in with the server for approval.</p>
       </Section>
@@ -109,7 +112,7 @@ export function ScriptChangeLog() {
           <li>Windows commands use the server address selected for the scan ranges. The setup script checks the SSH listener and configures the firewall rule for that address.</li>
           <li>The Windows logon task and macOS push create the desktop user's hidden <code>.wallpaper</code> folder as needed. A matching cached image is reused on repeat pushes.</li>
         </ul>
-        <Link className={link} to="/admin/documentation">Read about the experimental wallpaper locks</Link>
+        <Link className={link} to="/admin/documentation#wallpaper-lock-preview">Read about wallpaper locks</Link>
       </Section>
       <Section id="script-v1-4-3" title="v1.4.3 · Windows discovery connectivity">
         <p>The Windows script checks the live SSH banner before reporting success. Its dedicated TCP 22 rule permits the WallpaperWizard server’s IPv4 address on the active Windows network profile, including Public.</p>
@@ -149,7 +152,7 @@ export function Documentation() {
     ['setup-devices', 'Set up Windows PCs and MacBooks'],
     ['discover-devices', 'Discover and approve devices'],
     ['assign-wallpapers', 'Assign and schedule wallpapers'],
-    ['wallpaper-lock-preview', 'Wallpaper locks (work in progress)'],
+    ['wallpaper-lock-preview', 'Wallpaper locks'],
     ['manage-access', 'Manage access and server data'],
     ['safeguard-device-password', 'Safeguard the device password'],
     ['troubleshoot', 'Troubleshoot discovery and pushes']
@@ -221,13 +224,19 @@ export function Documentation() {
         <p>When a wallpaper expires without a matching replacement, the device keeps the image already applied.</p>
       </Section>
 
-      <Section id="wallpaper-lock-preview" title="Wallpaper locks (work in progress)">
-        <p>Wallpaper deployment uses the standard setup scripts. The wallpaper-lock settings are separate experiments for managed devices.</p>
-        <h3 className="font-semibold text-slate-900">macOS desktop payload</h3>
+      <Section id="wallpaper-lock-preview" title="Wallpaper locks">
+        <h3 className="font-semibold text-slate-900">macOS desktop payload (preview)</h3>
         <p>The <code>com.apple.desktop</code> payload points to <code>~/.wallpaper/WallpaperWizard.jpg</code>, which WallpaperWizard populates during a push. The test profile is removable under <strong>System Settings → General → Device Management</strong>. Replace any older profile with its matching updated file and push again to populate the home-folder path.</p>
         <p>For managed removal, deploy the profile through MDM and grant removal permissions to the helpdesk role there. A manually installed profile cannot assign exclusive removal rights to the local <code>{DEVICE_ADMIN}</code> account. <a className={link} href="https://support.apple.com/guide/deployment/intro-to-device-management-depc0aadd3fe/web">Apple profile management</a></p>
-        <h3 className="font-semibold text-slate-900">Windows wallpaper-lock setting</h3>
-        <p>The experimental PowerShell script applies <strong>Prevent changing desktop background</strong> to local user profiles and the default profile, with an exception for <code>{DEVICE_ADMIN}</code>. Its <code>-Unlock</code> option clears the setting. The prototype covers the Personalization setting. Managed wallpaper enforcement also needs the <strong>Desktop Wallpaper</strong> policy. <a className={link} href="https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-controlpaneldisplay#cpl_personalization_nodesktopbackgroundui">Microsoft policy documentation</a></p>
+        <h3 className="font-semibold text-slate-900">Windows desktop wallpaper policy</h3>
+        <p>On Windows Pro, Enterprise, and Education, the local script enables <strong>Prevent changing desktop background</strong> and <strong>Desktop Wallpaper</strong> for existing and future user profiles, with the local <code>{DEVICE_ADMIN}</code> profile exempt. WallpaperWizard publishes the assigned wallpaper to <code>%ProgramFiles%\WallpaperWizard\WallpaperWizard.jpg</code>. Standard users have read access to that copy, and subsequent pushes refresh it when the image changes. <a className={link} href="https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#wallpaper">Microsoft Desktop Wallpaper policy</a></p>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li>Sign in to Windows once as <code>{DEVICE_ADMIN}</code> to create its exempt profile.</li>
+          <li>Push a wallpaper to this PC from WallpaperWizard to prepare the managed image.</li>
+          <li>{setupScripts?.windowsPolicy ? <a className={link} href={setupScripts.windowsPolicy} download>Download the Windows policy script</a> : 'Download the Windows policy script'} and review it. From the download folder in elevated Windows PowerShell, run <code>Unblock-File .\lock-wallpaper-windows.ps1</code>, then <code>powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\lock-wallpaper-windows.ps1</code>.</li>
+          <li>Sign out and back in as a standard user. Confirm the managed wallpaper is visible and the Background controls in Personalization are disabled.</li>
+        </ol>
+        <p>To remove WallpaperWizard’s settings, add <code>-Unlock</code> to the end of the command and sign in again. Review any existing Group Policy or MDM wallpaper settings if they conflict with the local lock. Local administrators can override local policies.</p>
       </Section>
 
       <Section id="manage-access" title="Manage access and server data">
