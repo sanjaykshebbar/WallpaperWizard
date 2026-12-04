@@ -266,6 +266,7 @@ export default function Admin() {
   const setupScripts = settings?.setupScripts && {
     ...settings.setupScripts,
     serverAddress: settings.setupServerAddress ?? '',
+    setupToken: settings.setupToken,
   };
 
   const navBtn = (id: Tab, icon: React.ReactNode, label: string, badge?: number) => (
@@ -791,8 +792,8 @@ export default function Admin() {
                 </div>
                 <div>
                   <h3 className="font-semibold text-slate-800 mb-1 flex items-center gap-1.5"><Apple className="w-3.5 h-3.5" /> MacBook — Terminal</h3>
-                  {setupScripts && <pre className="bg-slate-900 text-slate-100 rounded-lg p-2.5 text-[10px] overflow-x-auto whitespace-pre-wrap select-all">{macSetupCommand(setupScripts.macos, setupScripts.macosProfile)}</pre>}
-                  <p className="mt-1">Follow the Terminal prompts for Remote Login. Setup opens the removable wallpaper test profile. Review and install it in Device Management.</p>
+                  {setupScripts && <pre className="bg-slate-900 text-slate-100 rounded-lg p-2.5 text-[10px] overflow-x-auto whitespace-pre-wrap select-all">{macSetupCommand(setupScripts.macos, setupScripts.macosProfile, { token: setupScripts.setupToken })}</pre>}
+                  <p className="mt-1">Review and install the removable test profile in Device Management. Setup waits for verification and checks in with this server.</p>
                 </div>
                 {!setupScripts && <p role="status">Loading setup commands…</p>}
                 <p>Save the network ranges, then select <strong>Devices → Scan now</strong>. Verify and approve each device before pushing.</p>

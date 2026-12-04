@@ -30,7 +30,7 @@ test("setup commands expose only WallpaperWizard routes", () => {
   });
   assert.match(setupSourceUrls.windows, /^https:\/\/raw\.githubusercontent\.com\/sanjaykshebbar\/WallpaperWizard\/[a-f0-9]{40}\/public\/setup\/windows\.ps1$/);
   assert.match(setupSourceUrls.macos, /^https:\/\/raw\.githubusercontent\.com\/sanjaykshebbar\/WallpaperWizard\/[a-f0-9]{40}\/public\/setup\/macos\.sh$/);
-  assert.match(setupSourceUrls.macosProfile, /\/WallpaperWizard\/[a-f0-9]{40}\/tests\/fixtures\/lock-wallpaper-macos-test\.mobileconfig$/);
+  assert.match(setupSourceUrls.macosProfile, /\/WallpaperWizard\/[a-f0-9]{40}\/payload\/lock-wallpaper-macos-test\.mobileconfig$/);
   assert.deepEqual(setupDownloadUrls("https://setup.example.test/"), {
     windows: "https://setup.example.test/setup/windows.ps1",
     macos: "https://setup.example.test/setup/macos.sh",
@@ -44,18 +44,24 @@ test("setup commands expose only WallpaperWizard routes", () => {
 
 test("MacBook setup command passes the test profile URL on the setup server", () => {
   const urls = setupDownloadUrls("https://setup.example.test");
-  assert.equal(macSetupCommand(urls.macos, urls.macosProfile),
-    "curl -fsSL 'https://setup.example.test/setup/macos.sh' | sudo bash -s -- --wallpaper-profile 'https://setup.example.test/setup/macos-wallpaper-test.mobileconfig'");
+  const command = macSetupCommand(urls.macos, urls.macosProfile, { token: "a".repeat(64) });
+  assert.ok(command.includes("set -o pipefail"));
+  assert.ok(command.includes("--wallpaper-profile 'https://setup.example.test/setup/macos-wallpaper-test.mobileconfig'"));
+  assert.ok(command.includes("--check-in-url 'https://setup.example.test/setup/macos-check-in'"));
+  assert.ok(command.includes("--close-terminal"));
+  const preview = macSetupCommand(urls.macos, urls.macosProfile, { token: "a".repeat(64), dryRun: true });
+  assert.ok(preview.endsWith("--dry-run)"));
+  assert.ok(!preview.includes("--check-in-token") && !preview.includes("then exit"));
 });
 
 test("MacBook setup verifies the removable test profile before opening it", () => {
-  const profile = fs.readFileSync(new URL("fixtures/lock-wallpaper-macos-test.mobileconfig", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const profile = fs.readFileSync(new URL("../payload/lock-wallpaper-macos-test.mobileconfig", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const setup = fs.readFileSync(new URL("../public/setup/macos.sh", import.meta.url), "utf8");
   const hash = createHash("sha256").update(profile).digest("hex");
   assert.ok(profile.includes("<key>PayloadRemovalDisallowed</key>\n  <false/>"));
   assert.ok(setup.includes(`profile_sha256='${hash}'`));
   const verify = setup.indexOf('"$downloaded_sha256" = "$profile_sha256"');
-  assert.ok(verify >= 0 && verify < setup.indexOf('open_desktop "$profile_file"'));
+  assert.ok(verify >= 0 && verify < setup.indexOf('open_wallpaper_profile "$profile_file"'));
 });
 
 test("setup scripts report the app release version", () => {
@@ -321,7 +327,7 @@ test("wallpaper files are untouched when the authenticated session fails the loc
 
 test("macOS push publishes into the desktop user's hidden folder and profiles use that path", () => {
   assert.equal(MAC_PROFILE_WALLPAPER, "~/.wallpaper/WallpaperWizard.jpg");
-  for (const file of ["../public/setup/lock-wallpaper-macos.mobileconfig", "fixtures/lock-wallpaper-macos-test.mobileconfig"]) {
+  for (const file of ["../public/setup/lock-wallpaper-macos.mobileconfig", "../payload/lock-wallpaper-macos-test.mobileconfig"]) {
     const profile = fs.readFileSync(new URL(file, import.meta.url), "utf8");
     assert.ok(profile.includes(`<string>${MAC_PROFILE_WALLPAPER}</string>`));
   }

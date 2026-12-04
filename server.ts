@@ -3,6 +3,7 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import dns from "dns";
+import { isIPv4 } from "net";
 import os from "os";
 import multer from "multer";
 import { execFile } from "child_process";
@@ -17,6 +18,19 @@ import { probeBanner, portOpen, fetchHostFingerprint, pushWallpaper, mapLimit } 
 import type { Wallpaper, Device, WorkerStatus, NetworkHost } from "./src/types";
 
 const execFileAsync = promisify(execFile);
+const macSetupMarker = "WW_MACOS_SHA256_987ead801447509838f013e86c3cefee3ea3a8f02593f3dcf342937ca9071bb1";
+const setupCheckIns = new Set<string>();
+const setupCheckInTimes = new Map<string, number>();
+let setupCheckInToken = "";
+let setupCheckInExpires = 0;
+
+function getSetupCheckInToken(): string {
+  if (Date.now() >= setupCheckInExpires) {
+    setupCheckInToken = crypto.randomBytes(32).toString("hex");
+    setupCheckInExpires = Date.now() + 60 * 60_000;
+  }
+  return setupCheckInToken;
+}
 
 // Ensure persistent folders exist inside the self-contained container
 const DATA_DIR = path.join(process.cwd(), "data");
@@ -401,6 +415,40 @@ function updateDevice(id: string, fn: (d: Device) => void) {
   }
 }
 
+type DiscoveredHostKey = NonNullable<Awaited<ReturnType<typeof fetchHostFingerprint>>>;
+
+function rememberDiscoveredDevice(ip: string, key: DiscoveredHostKey, deviceOs: Device["os"]): Device {
+  const db = readDb();
+  let device = db.devices.find(d => d.id === key.id);
+  // Clear the old address when a replacement answers at this IP.
+  for (const d of db.devices.filter(d => d.id !== key.id && d.ip === ip)) d.ip = "";
+  db.networkHosts = db.networkHosts.filter(host => host.ip !== ip);
+  const now = new Date().toISOString();
+  if (device) {
+    // A changed host key requires approval again.
+    if (device.status === "approved" && device.sshFingerprint && device.sshFingerprint !== key.sha256) device.status = "pending";
+    device.ip = ip;
+    device.lastSeen = now;
+    device.sshFingerprint = key.sha256;
+    if (device.os !== "macos") device.os = deviceOs;
+  } else {
+    device = {
+      id: key.id, sshFingerprint: key.sha256,
+      ip, hostname: null, label: null, os: deviceOs, group: null, status: "pending",
+      firstSeen: now, lastSeen: now, lastPush: null, applied: null
+    };
+    db.devices.push(device);
+    logAudit(db, null, "device.discover", "device", key.id, `Discovered SSH host at ${ip}`);
+  }
+  writeDb(db);
+  if (!device.hostname) {
+    dns.promises.reverse(ip).then(names => {
+      if (names[0]) updateDevice(key.id, d => { d.hostname = d.hostname || names[0]; });
+    }).catch(() => { /* no PTR record: normal on many networks */ });
+  }
+  return device;
+}
+
 async function discover(ranges: string[]): Promise<number> {
   const ips = [...new Set(ranges.flatMap(r => expandScanRange(r) || []))].slice(0, MAX_SCAN_HOSTS);
   const inventory = await scanNetworkHosts(ips);
@@ -411,46 +459,17 @@ async function discover(ranges: string[]): Promise<number> {
   const seen = new Set<string>();
   workerStatus.progress = { phase: "ssh", scanned: 0, total: ips.length, found: 0 };
   await mapLimit(ips, 64, async ip => {
-   try {
-    const banner = await probeBanner(ip, 2500);
-    if (!banner) return;
-    const key = await fetchHostFingerprint(ip);
-    if (!key) return;
-    const os = bannerOs(banner); // "windows" (reliable) or "other"; macOS is confirmed later by a push
-    const db = readDb();
-    let device = db.devices.find(d => d.id === key.id);
-    // Clear the old address when a replacement answers at this IP.
-    for (const d of db.devices.filter(d => d.id !== key.id && d.ip === ip)) d.ip = "";
-    seen.add(key.id);
-    db.networkHosts = db.networkHosts.filter(host => host.ip !== ip);
-    if (workerStatus.progress) workerStatus.progress.found = seen.size;
-    const now = new Date().toISOString();
-    if (device) {
-      // A changed host key is a different machine; approval (the trust gate) must be earned again.
-      if (device.status === "approved" && device.sshFingerprint && device.sshFingerprint !== key.sha256) device.status = "pending";
-      device.ip = ip;
-      device.lastSeen = now;
-      device.sshFingerprint = key.sha256;
-      // Never downgrade an OS a push already confirmed as macOS; otherwise keep the banner guess current.
-      if (device.os !== "macos") device.os = os;
-    } else {
-      device = {
-        id: key.id, sshFingerprint: key.sha256,
-        ip, hostname: null, label: null, os, group: null, status: "pending",
-        firstSeen: now, lastSeen: now, lastPush: null, applied: null
-      };
-      db.devices.push(device);
-      logAudit(db, null, "device.discover", "device", key.id, `Discovered SSH host at ${ip}${os === "windows" ? " (Windows)" : ""}`);
+    try {
+      const banner = await probeBanner(ip, 2500);
+      if (!banner) return;
+      const key = await fetchHostFingerprint(ip);
+      if (!key) return;
+      rememberDiscoveredDevice(ip, key, bannerOs(banner));
+      seen.add(key.id);
+      if (workerStatus.progress) workerStatus.progress.found = seen.size;
+    } finally {
+      if (workerStatus.progress) workerStatus.progress.scanned++;
     }
-    writeDb(db);
-    if (!device.hostname) {
-      dns.promises.reverse(ip).then(names => {
-        if (names[0]) updateDevice(key.id, d => { d.hostname = d.hostname || names[0]; });
-      }).catch(() => { /* no PTR record: normal on many networks */ });
-    }
-   } finally {
-    if (workerStatus.progress) workerStatus.progress.scanned++;
-   }
   });
   workerStatus.progress = null;
   return seen.size;
@@ -619,6 +638,43 @@ async function startServer() {
   app.get(setupPaths.windows, serveSetupAsset(setupSourceUrls.windows));
   app.get(setupPaths.macos, serveSetupAsset(setupSourceUrls.macos));
   app.get(setupPaths.macosProfile, serveSetupAsset(setupSourceUrls.macosProfile, "application/x-apple-aspen-config"));
+  app.post("/setup/macos-check-in", async (req, res) => {
+    const token = extractToken(req);
+    if (Date.now() >= setupCheckInExpires || !/^[a-f0-9]{64}$/.test(token) ||
+        !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(setupCheckInToken))) {
+      return res.status(401).json({ error: "Copy a fresh MacBook setup command from Push Settings." });
+    }
+    // Only verify the direct connection source, never an address supplied in the request or forwarded headers.
+    const ip = normalizeIp(req.socket.remoteAddress || "");
+    const local = Object.values(os.networkInterfaces()).flat().some(item => item?.address === ip);
+    if (!isIPv4(ip) || local || ip.startsWith("127.") || ip.startsWith("0.") ||
+        Number(ip.split(".")[0]) >= 224 || !ipIsAllowed(ip, readDb().push.scanRanges)) {
+      return res.status(403).json({ error: "Use a direct connection from a client in the configured scan ranges." });
+    }
+    const now = Date.now();
+    for (const [address, expires] of setupCheckInTimes) {
+      if (expires <= now) setupCheckInTimes.delete(address);
+    }
+    if (setupCheckIns.size >= 4 || setupCheckIns.has(ip) || setupCheckInTimes.has(ip)) {
+      return res.status(429).json({ error: "A recent setup verification is already in progress." });
+    }
+    setupCheckInTimes.set(ip, now + 15_000);
+    setupCheckIns.add(ip);
+    try {
+      const banner = await probeBanner(ip, 2500);
+      if (!banner?.split(/\s+/).includes(macSetupMarker) || bannerOs(banner) !== "other") {
+        return res.status(409).json({ error: "The server could not verify MacBook setup over SSH." });
+      }
+      const key = await fetchHostFingerprint(ip);
+      if (!key) return res.status(409).json({ error: "The server could not read the client's SSH host key." });
+      const device = rememberDiscoveredDevice(ip, key, "macos");
+      return res.json({ status: device.status });
+    } catch {
+      return res.status(503).json({ error: "The server could not complete device verification." });
+    } finally {
+      setupCheckIns.delete(ip);
+    }
+  });
 
   // --- API Endpoints for Self-Hosted Offline Docker Setup ---
 
@@ -1150,7 +1206,8 @@ async function startServer() {
     const { scanRanges, intervalMinutes, updatedBy, updatedAt } = push;
     const setupServerAddress = pickLanIp(os.networkInterfaces(), scanRanges);
     const setupScripts = setupDownloadUrls(setupBase || (setupServerAddress ? `http://${setupServerAddress}:${PORT}` : undefined));
-    res.json({ username: DEVICE_ADMIN, scanRanges, intervalMinutes, updatedBy, updatedAt, hasPassword: !!devicePassword(push), setupScripts, setupServerAddress });
+    const setupToken = (req as any).adminUser.role === "superadmin" ? getSetupCheckInToken() : undefined;
+    res.set("Cache-Control", "no-store").json({ username: DEVICE_ADMIN, scanRanges, intervalMinutes, updatedBy, updatedAt, hasPassword: !!devicePassword(push), setupScripts, setupServerAddress, setupToken });
   });
 
   app.post("/api/push-settings", requireSuperadmin, (req, res) => {

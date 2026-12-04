@@ -104,6 +104,7 @@ export interface PushSettings {
   intervalMinutes: number;
   setupScripts: SetupDownloadUrls;
   setupServerAddress: string | null;
+  setupToken?: string;
   updatedBy?: string | null;
   updatedAt?: string | null;
 }

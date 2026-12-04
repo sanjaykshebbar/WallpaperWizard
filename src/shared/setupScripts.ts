@@ -7,13 +7,13 @@ export const setupPaths = {
   macosProfile: "/setup/macos-wallpaper-test.mobileconfig",
 };
 
-const scriptRevision = "26d41e5c4650e1bf7727e513d77f747f001f0216";
+const scriptRevision = "7879d1489c4aecdbbbc8895fa2670ee2b2045cc1";
 const githubSource = `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${scriptRevision}`;
 
 export const setupSourceUrls: SetupDownloadUrls = {
   windows: `${githubSource}/public${setupPaths.windows}`,
   macos: `${githubSource}/public${setupPaths.macos}`,
-  macosProfile: `${githubSource}/tests/fixtures/lock-wallpaper-macos-test.mobileconfig`,
+  macosProfile: `${githubSource}/payload/lock-wallpaper-macos-test.mobileconfig`,
 };
 
 /** Prefer the interface on a configured client network when selecting a setup address. */

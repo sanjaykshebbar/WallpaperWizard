@@ -2,7 +2,7 @@
 
 Self-hosted, **agentless** desktop wallpaper management for an organization's Windows PCs and MacBooks.
 
-**Version 1.5.2** adds dry-run, structured logs, a setup lock, and download retries to MacBook setup. About, Change Log, and the setup terminals show the installed version.
+**Version 1.6.0** adds Terminal progress, profile installation verification, and server check-in to MacBook setup. About, Change Log, and the setup terminals show the installed version.
 
 The server uses ping replies and its ARP cache to populate **Network inventory** for the configured IPv4 ranges.
 Inventory shows each host's address, available MAC address and hostname, and an estimated operating system.
@@ -59,7 +59,7 @@ The current MacBook setup command also downloads, verifies, and opens the remova
 
 ### MacBook setup options
 
-Append `--dry-run` to the MacBook command in Push Settings to preview changes. To use a downloaded copy, run `sudo /bin/bash macos.sh --help` for the options and exit codes. Logs go to stderr and finish with runtime, processed, skipped, planned, error, and exit counts. Use the same lock directory for every setup run on a Mac.
+Use the preview command in Documentation for a read-only check. For a downloaded copy, run `sudo /bin/bash macos.sh --help` for options and exit codes. Setup saves detailed logs beside its lock directory and reports runtime, processed, skipped, planned, error, and exit counts. Use `--verbose` to stream detailed logs. Use the same lock directory for every setup run on a Mac.
 
 | Option | Optional environment default | Built-in default |
 | --- | --- | --- |
@@ -68,8 +68,11 @@ Append `--dry-run` to the MacBook command in Push Settings to preview changes. T
 | `--wallpaper-profile` | `WW_MAC_SETUP_PROFILE_URL` | Setup only. Push Settings supplies the profile URL. |
 | `--profile-dir` | `WW_MAC_SETUP_PROFILE_DIR` | The invoking user's `~/Library/Caches/WallpaperWizard` |
 | `--attempts` | `WW_MAC_SETUP_ATTEMPTS` | `4`, including the initial attempt |
+| `--profile-timeout` | `WW_MAC_SETUP_PROFILE_TIMEOUT` | `300` seconds to wait for manual profile approval |
 
 The script uses the Bash and system utilities included with macOS and requires `sudo` plus a local `ithelpdesk` administrator. Profile staging also needs HTTP(S) access to the setup server. The URL cannot contain credentials, a query, or a fragment. The cache holds the verified profile for manual installation. After a forced kill, verify that no setup is running before removing an empty stale lock directory.
+
+The command in Push Settings checks in after macOS confirms installation. A short-lived setup token limits the request to device verification. Check-in uses the client's direct connection IP, which must be in the saved scan ranges. The server reads the SSH host key and leaves new devices Pending. When launched from Apple Terminal, the setup shell exits five seconds after verification. Set the Terminal profile to close the tab on a clean shell exit to close the tab automatically. [Apple Terminal shell settings](https://support.apple.com/guide/terminal/trmlshll/mac)
 
 Setup commands prefer the server's IPv4 address on a configured client network. Open the dashboard using an address that the devices can reach. Set `WW_SETUP_BASE_URL` to an alternate origin if your deployment needs one. Use HTTPS for a
 public deployment and route `/setup/windows.ps1`, `/setup/macos.sh`, and `/setup/macos-wallpaper-test.mobileconfig` to the WallpaperWizard server.
@@ -86,7 +89,7 @@ The setup commands check the local account and its administrator privileges befo
 
 ## Wallpaper locks (work in progress)
 
-- **macOS payload.** The [wallpaper profile](public/setup/lock-wallpaper-macos.mobileconfig) and [removable test profile](tests/fixtures/lock-wallpaper-macos-test.mobileconfig) point to `~/.wallpaper/WallpaperWizard.jpg`. Replace an older profile with the matching updated file, then push to populate the new path. To restrict removal to helpdesk, deploy through MDM and configure the helpdesk role there. [Apple profile management](https://support.apple.com/guide/deployment/intro-to-device-management-depc0aadd3fe/web)
+- **macOS payload.** The [wallpaper profile](public/setup/lock-wallpaper-macos.mobileconfig) and [removable test profile](payload/lock-wallpaper-macos-test.mobileconfig) point to `~/.wallpaper/WallpaperWizard.jpg`. Replace an older profile with the matching updated file, then push to populate the new path. To restrict removal to helpdesk, deploy through MDM and configure the helpdesk role there. [Apple profile management](https://support.apple.com/guide/deployment/intro-to-device-management-depc0aadd3fe/web)
 - **Windows policy.** The [experimental lock script](public/setup/lock-wallpaper-windows.ps1) applies **Prevent changing desktop background** to local user profiles and the default profile, with an exception for `ithelpdesk`. `-Unlock` clears the setting. Managed enforcement also needs the **Desktop Wallpaper** policy. [Microsoft policy documentation](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-controlpaneldisplay#cpl_personalization_nodesktopbackgroundui)
 
 ## Develop

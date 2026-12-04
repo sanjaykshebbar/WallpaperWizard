@@ -33,6 +33,8 @@ The browser connects to the app's HTTP or HTTPS origin. The default ports are 30
 5. The server checks the client's cached image by SHA-256 and uploads an image over SFTP when no matching copy is available. On Windows, the logon task applies from the hidden `%USERPROFILE%\.wallpaper` folder and copies the image into that folder only when its contents differ. On macOS, the push uses the signed-in user's `~/.wallpaper` and applies the image through System Events. When nobody is signed in on a MacBook, the worker retries on a later cycle.
 6. The dashboard reports the last result and tracks the applied wallpaper version. Push reapplies the current assignment and reuses any matching image. A scheduled cycle also scans periodically and applies due assignments.
 
+MacBook setup can check in after the local profile is verified. Only a superadmin can obtain the short-lived setup token. The server checks the direct source connection against the saved scan ranges and validates the SSH banner and host key without authenticating or attempting a push. New identities remain pending. Use a direct LAN connection for check-in. Behind a proxy that hides the client address, use the dashboard's normal scan.
+
 ## Access and storage
 
 - Dashboard sessions and roles govern who can configure the app. Superadmins manage credentials, discovery settings, approvals, users, access restrictions, and the audit log. Editors can manage wallpaper assignments and request pushes to approved devices.

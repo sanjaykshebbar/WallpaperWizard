@@ -8,7 +8,12 @@ export function windowsSetupCommand(scriptUrl: string, serverHost: string): stri
   return isServerIp ? `${command} -ServerAddress '${serverHost}'` : command;
 }
 
-export function macSetupCommand(scriptUrl: string, profileUrl: string): string {
+export function macSetupCommand(scriptUrl: string, profileUrl: string, options: { token?: string; dryRun?: boolean } = {}): string {
   const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
-  return `curl -fsSL ${quote(scriptUrl)} | sudo bash -s -- --wallpaper-profile ${quote(profileUrl)}`;
+  const setup = `curl -fsSL ${quote(scriptUrl)} | sudo bash -s -- --wallpaper-profile ${quote(profileUrl)}`;
+  if (options.dryRun) return `(set -o pipefail; ${setup} --dry-run)`;
+  const checkIn = options.token
+    ? ` --check-in-url ${quote(new URL("macos-check-in", scriptUrl).href)} --check-in-token ${quote(options.token)}`
+    : "";
+  return `(set -o pipefail; ${setup}${checkIn} --close-terminal) && { if [ -t 1 ] && [ "\${TERM_PROGRAM:-}" = Apple_Terminal ]; then exit; fi; }`;
 }

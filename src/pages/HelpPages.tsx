@@ -30,6 +30,9 @@ export function ChangeLog() {
   return (
     <Article>
       <p className="font-medium text-slate-900">Installed version <code>v{version}</code></p>
+      <Section id="version-1-6-0" title="v1.6.0">
+        <p>MacBook setup shows interactive progress, waits for the removable profile's installation, and checks in with the server for device review.</p>
+      </Section>
       <Section id="version-1-5-2" title="v1.5.2">
         <p>MacBook setup now offers dry-run, structured logs, and a run summary. A setup lock prevents overlap, and profile downloads retry transient failures before verifying the checksum.</p>
       </Section>
@@ -91,6 +94,9 @@ export function ScriptChangeLog() {
   return (
     <Article>
       <p>The setup scripts prepare Windows PCs and MacBooks for discovery and wallpaper delivery. Use the current commands in Push Settings when configuring a device.</p>
+      <Section id="script-v1-6-0" title="v1.6.0 · MacBook setup and check-in">
+        <p>MacBook setup shows a spinner in Terminal and keeps detailed step output in its log. It verifies the installed test profile, then checks in with the server for approval.</p>
+      </Section>
       <Section id="script-v1-5-2" title="v1.5.2 · MacBook setup reliability">
         <p>Setup validates permissions and paths before making changes, skips completed steps, and cleans up its temporary files and lock. The script reuses its verified test profile and reports specific exit codes. Run with <code>--help</code> for the available options.</p>
       </Section>
@@ -132,7 +138,7 @@ export function ScriptChangeLog() {
 }
 
 export function Documentation() {
-  const setupScripts = useOutletContext<(SetupDownloadUrls & { serverAddress: string }) | undefined>();
+  const setupScripts = useOutletContext<(SetupDownloadUrls & { serverAddress: string; setupToken?: string }) | undefined>();
   const sections = [
     ['how-it-works', 'How WallpaperWizard works'],
     ['setup-devices', 'Set up Windows PCs and MacBooks'],
@@ -178,10 +184,14 @@ export function Documentation() {
                 <p className="mt-2">If prompted, enter the WallpaperWizard server’s IPv4 address. Use the address the server connects from when it scans this PC.</p>
                 <h3 className="mt-3 font-semibold text-slate-900">MacBook</h3>
                 <p>Open Terminal and run the setup script with <code>sudo</code>.</p>
-                <pre className={commandBlock}><code>{macSetupCommand(setupScripts.macos, setupScripts.macosProfile)}</code></pre>
-                <p className="mt-2">Append <code>--dry-run</code> to preview this command. Append <code>--help</code> to see configuration options and exit codes.</p>
+                <pre className={commandBlock}><code>{macSetupCommand(setupScripts.macos, setupScripts.macosProfile, { token: setupScripts.setupToken })}</code></pre>
+                <details className="mt-2">
+                  <summary className="cursor-pointer font-medium">Preview MacBook setup</summary>
+                  <pre className={commandBlock}><code>{macSetupCommand(setupScripts.macos, setupScripts.macosProfile, { dryRun: true })}</code></pre>
+                </details>
                 <p className="mt-2">If macOS requests Full Disk Access, setup opens the approval pane. Enable Terminal in <strong>Privacy &amp; Security → Full Disk Access</strong>, then quit and reopen Terminal before rerunning setup. You can also enable Remote Login directly in <strong>System Settings → General → Sharing</strong> and rerun setup.</p>
-                <p className="mt-2">When setup opens the verified wallpaper test profile, select it under <strong>System Settings → General → Device Management → Downloaded</strong>, review it, and click <strong>Install</strong>. Authenticate if prompted. Older versions of macOS use <strong>System Preferences → Profiles</strong>. <a className={link} href="https://support.apple.com/en-gb/guide/mac-help/mh35561/mac">Apple’s profile installation guide</a></p>
+                <p className="mt-2">Setup opens the verified profile and its approval pane. On macOS 15 and later, select it under <strong>System Settings → General → Device Management → Downloaded</strong>, review it, and click <strong>Install</strong>. On macOS 13–14, use <strong>Privacy &amp; Security → Profiles</strong>. On earlier versions, use <strong>System Preferences → Profiles</strong>. Setup verifies installation and checks in with WallpaperWizard. <a className={link} href="https://support.apple.com/en-gb/guide/mac-help/mh35561/mac">Apple’s profile installation guide</a></p>
+                <p>The setup shell exits five seconds after verification. To close the tab automatically, set your Terminal profile’s <strong>When the shell exits</strong> option to <strong>Close if the shell exited cleanly</strong>. <a className={link} href="https://support.apple.com/guide/terminal/trmlshll/mac">Apple Terminal shell settings</a></p>
               </>
             ) : <p role="status">Loading setup commands…</p>}
           </li>
@@ -195,6 +205,7 @@ export function Documentation() {
           <li>Give a device a recognizable name and an optional group, such as Sales or Lobby. Set the status to <strong>Ignored</strong> to keep a device out of push runs.</li>
         </ol>
         <p>A matching SSH host key preserves a device’s saved name, group, and approval across scans.</p>
+        <p>MacBook check-in works over a direct connection from a configured scan range. It sends no device password and leaves new devices <strong>Pending</strong>. If check-in is unavailable, use <strong>Scan now</strong>.</p>
       </Section>
 
       <Section id="assign-wallpapers" title="Assign and schedule wallpapers">
