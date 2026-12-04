@@ -1,70 +1,117 @@
-# WallpaperWizard v1.5.0 preview. Desktop wallpaper locking is work in progress.
-# Description: Apply the Windows wallpaper-change policy to local user profiles.
-#   Applies the "Prevent changing desktop background" policy to every local user EXCEPT ithelpdesk,
-#   for existing profiles and for any profile created later. Run elevated. Use -Unlock to reverse it.
-# Usage:  powershell -ExecutionPolicy Bypass -File lock-wallpaper-windows.ps1 [-Unlock]
+# Apply WallpaperWizard's local desktop policies from elevated Windows PowerShell.
+# Push a wallpaper from the dashboard before running this script. Use -Unlock to undo it.
 param([switch]$Unlock)
-$ErrorActionPreference = 'Stop'
-$policyPath = 'Software\Microsoft\Windows\CurrentVersion\Policies\ActiveDesktop'
 
-# Must be an administrator, or we cannot write other users' hives.
+$ErrorActionPreference = 'Stop'
+$managedImage = Join-Path $env:ProgramFiles 'WallpaperWizard\WallpaperWizard.jpg'
+$policies = 'Software\Microsoft\Windows\CurrentVersion\Policies'
+$ownerValue = 'WallpaperWizardOwnsBackgroundLock'
+
+function Set-ProfilePolicy {
+    param([string]$HiveName)
+
+    $desktopKey = "Registry::HKEY_USERS\$HiveName\$policies\System"
+    $backgroundKey = "Registry::HKEY_USERS\$HiveName\$policies\ActiveDesktop"
+    $desktop = if (Test-Path -LiteralPath $desktopKey) { Get-ItemProperty -LiteralPath $desktopKey }
+    $background = if (Test-Path -LiteralPath $backgroundKey) { Get-ItemProperty -LiteralPath $backgroundKey }
+
+    if ($Unlock) {
+        if ($desktop.Wallpaper -eq $managedImage) {
+            if ($desktop.WallpaperStyle -eq '4') {
+                Remove-ItemProperty -LiteralPath $desktopKey -Name 'WallpaperStyle'
+            }
+            Remove-ItemProperty -LiteralPath $desktopKey -Name 'Wallpaper'
+        }
+        if ($background.$ownerValue -eq 1) {
+            if ($background.NoChangingWallPaper -eq 1) {
+                Remove-ItemProperty -LiteralPath $backgroundKey -Name 'NoChangingWallPaper'
+            }
+            Remove-ItemProperty -LiteralPath $backgroundKey -Name $ownerValue
+        }
+        return
+    }
+
+    if (($null -ne $desktop.Wallpaper -and $desktop.Wallpaper -ne $managedImage) -or
+        ($null -ne $desktop.WallpaperStyle -and ($desktop.Wallpaper -ne $managedImage -or $desktop.WallpaperStyle -ne '4')) -or
+        ($null -ne $background.NoChangingWallPaper -and $background.NoChangingWallPaper -ne 1)) {
+        throw 'An existing wallpaper policy conflicts with WallpaperWizard. Review that policy before enabling the local lock.'
+    }
+
+    if (-not $desktop) { New-Item -Path $desktopKey -Force | Out-Null }
+    if (-not $background) { New-Item -Path $backgroundKey -Force | Out-Null }
+    New-ItemProperty -LiteralPath $desktopKey -Name 'Wallpaper' -PropertyType String -Value $managedImage -Force | Out-Null
+    New-ItemProperty -LiteralPath $desktopKey -Name 'WallpaperStyle' -PropertyType String -Value '4' -Force | Out-Null
+    if ($null -eq $background.NoChangingWallPaper) {
+        New-ItemProperty -LiteralPath $backgroundKey -Name $ownerValue -PropertyType DWord -Value 1 -Force | Out-Null
+        New-ItemProperty -LiteralPath $backgroundKey -Name 'NoChangingWallPaper' -PropertyType DWord -Value 1 -Force | Out-Null
+    }
+}
+
+function Update-Profile {
+    param([string]$Sid, [string]$ProfilePath)
+
+    if ($Sid -and (Test-Path -LiteralPath "Registry::HKEY_USERS\$Sid")) {
+        Set-ProfilePolicy -HiveName $Sid
+        return
+    }
+
+    $hive = Join-Path $ProfilePath 'NTUSER.DAT'
+    if (-not (Test-Path -LiteralPath $hive -PathType Leaf)) {
+        throw "The registry hive $hive could not be found."
+    }
+    $mount = "WW_Lock_$([Guid]::NewGuid().ToString('N'))"
+    & reg.exe load "HKU\$mount" $hive | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        if ($Sid -and (Test-Path -LiteralPath "Registry::HKEY_USERS\$Sid")) {
+            Set-ProfilePolicy -HiveName $Sid
+            return
+        }
+        throw "Could not load $hive."
+    }
+    try {
+        Set-ProfilePolicy -HiveName $mount
+    } finally {
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+        & reg.exe unload "HKU\$mount" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not unload HKU\$mount." }
+    }
+}
+
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'Open Windows PowerShell with "Run as administrator", then run this again.'
+    throw 'Open Windows PowerShell with Run as administrator, then run this again.'
 }
 
 $ithelpdesk = Get-LocalUser -Name 'ithelpdesk' -ErrorAction SilentlyContinue
-if (-not $ithelpdesk) { throw 'No local .\ithelpdesk account found. Create it (WallpaperWizard setup) before locking.' }
-$exemptSid = $ithelpdesk.SID.Value
-
-# Set (or clear) NoChangingWallPaper under one loaded user hive, addressed as HKEY_USERS\<sid-or-temp-name>.
-function Set-WallpaperLock {
-    param([string]$HiveName)
-    $key = "Registry::HKEY_USERS\$HiveName\$policyPath"
-    if ($Unlock) {
-        if (Test-Path -LiteralPath $key) {
-            Remove-ItemProperty -LiteralPath $key -Name 'NoChangingWallPaper' -ErrorAction SilentlyContinue
-        }
-    } else {
-        if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
-        New-ItemProperty -LiteralPath $key -Name 'NoChangingWallPaper' -PropertyType DWord -Value 1 -Force | Out-Null
+$exemptSid = if ($ithelpdesk) { $ithelpdesk.SID.Value }
+$profiles = @(Get-CimInstance Win32_UserProfile | Where-Object {
+    -not $_.Special -and $_.SID -match '^(S-1-5-21-|S-1-12-1-)' -and $_.LocalPath
+})
+if (-not $Unlock) {
+    if (-not $exemptSid -or -not ($profiles | Where-Object SID -eq $exemptSid)) {
+        throw 'Sign in to Windows once as the local ithelpdesk account to create its exempt profile, then rerun this script.'
+    }
+    if (-not (Test-Path -LiteralPath $managedImage -PathType Leaf)) {
+        throw 'Push a wallpaper to this PC from the updated WallpaperWizard dashboard, then rerun this script.'
     }
 }
 
-# Apply to a profile whose hive may be loaded (user signed in) or offline (load NTUSER.DAT, then unload).
-function Lock-Profile {
-    param([string]$Sid, [string]$ProfilePath)
-    if (Test-Path -LiteralPath "Registry::HKEY_USERS\$Sid") {
-        Set-WallpaperLock -HiveName $Sid
-        return
+$profileList = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+$defaultProfile = (Get-ItemProperty -LiteralPath $profileList -Name Default).Default
+$targets = @($profiles | Where-Object { $_.SID -ne $exemptSid })
+$targets += @{ SID = ''; LocalPath = $defaultProfile }
+$failures = 0
+foreach ($profile in $targets) {
+    try {
+        Update-Profile -Sid $profile.SID -ProfilePath $profile.LocalPath
+        Write-Host "Updated wallpaper policy for $($profile.LocalPath)."
+    } catch {
+        $failures++
+        Write-Warning "$($profile.LocalPath): $($_.Exception.Message)"
     }
-    $dat = Join-Path $ProfilePath 'NTUSER.DAT'
-    if (-not (Test-Path -LiteralPath $dat)) { return }
-    $temp = "WW_Lock_$([Guid]::NewGuid().ToString('N'))"
-    & reg.exe load "HKU\$temp" "$dat" | Out-Null
-    if ($LASTEXITCODE -ne 0) { Write-Host "  Skipped $ProfilePath (hive in use)." -ForegroundColor Yellow; return }
-    try { Set-WallpaperLock -HiveName $temp }
-    finally { [GC]::Collect(); & reg.exe unload "HKU\$temp" | Out-Null }
 }
 
-$action = if ($Unlock) { 'Unlocking' } else { 'Locking' }
-Write-Host "$action desktop wallpaper for all users except .\ithelpdesk ..." -ForegroundColor Cyan
-
-# 1) Every real user profile on this PC (SID S-1-5-21-*), except ithelpdesk.
-$profiles = Get-CimInstance Win32_UserProfile |
-    Where-Object { $_.SID -like 'S-1-5-21-*' -and $_.SID -ne $exemptSid -and $_.LocalPath }
-foreach ($p in $profiles) {
-    Write-Host "  $($p.LocalPath)"
-    Lock-Profile -Sid $p.SID -ProfilePath $p.LocalPath
-}
-
-# 2) The Default profile, so users created later inherit the same lock.
-Lock-Profile -Sid '__default__' -ProfilePath (Join-Path $env:SystemDrive 'Users\Default')
-
-Write-Host ''
-if ($Unlock) {
-    Write-Host 'Done. Any user can change their wallpaper again.' -ForegroundColor Green
-} else {
-    Write-Host 'Done. The wallpaper-change policy takes effect at each affected user''s next sign-in.' -ForegroundColor Green
-    Write-Host 'A local administrator can still override this; keep the Administrators group limited to IT.'
-}
+if ($failures) { throw "Wallpaper policy failed for $failures profile(s). Fix the warnings and rerun the script." }
+$status = if ($Unlock) { 'removed' } else { 'enabled' }
+Write-Host "WallpaperWizard wallpaper lock $status. Sign out and back in to load the updated policy." -ForegroundColor Green
