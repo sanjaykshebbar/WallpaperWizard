@@ -355,6 +355,16 @@ open_desktop() {
     /bin/launchctl asuser "$desktop_uid" /usr/bin/sudo -n -u "$desktop_user" -- /usr/bin/open "$1" >/dev/null 2>&1
 }
 
+open_wallpaper_profile() {
+  local settings
+  open_desktop "$1" || return 1
+  case "$(/usr/bin/sw_vers -productVersion)" in
+    10.*|11.*|12.*) settings='x-apple.systempreferences:com.apple.preferences.configurationprofiles' ;;
+    *) settings='x-apple.systempreferences:com.apple.Profiles-Settings.extension' ;;
+  esac
+  open_desktop "$settings" || true
+}
+
 enable_remote_login() {
   if [[ "$remote_login" == on ]]; then
     skip 'Remote Login is already enabled.'
@@ -458,7 +468,9 @@ stage_wallpaper_profile() {
   esac
   if desktop_run /bin/test -f "$profile_file" && verify_profile "$profile_file"; then
     skip 'The verified test profile is already staged.'
-    log INFO "Open the cached profile from your desktop if needed: $profile_file"
+    if (( !dry_run && !stage_only )); then
+      open_wallpaper_profile "$profile_file" || log WARN 'Unable to open the cached test profile automatically.'
+    fi
   elif (( dry_run )); then
     plan 'Create the desktop user cache, download and verify the test profile, then open it for manual approval.'
     return
@@ -470,7 +482,7 @@ stage_wallpaper_profile() {
     verify_profile "$profile_temp" || fail 6 'The downloaded wallpaper test profile failed verification.'
     desktop_run /bin/mv -fh "$profile_temp" "$profile_file" || fail 6 'Unable to stage the verified test profile.'
     profile_temp=''
-    if open_desktop "$profile_file"; then
+    if open_wallpaper_profile "$profile_file"; then
       done_step 'Opened the verified test profile for review.'
     else
       done_step 'Staged the verified test profile.'
@@ -540,7 +552,7 @@ main() {
     return
   fi
   if [[ -n "$profile_url" ]] && (( !stage_only )); then
-    log INFO 'If prompted, install the profile in Device Management.'
+    log INFO "Install the profile in Device Management or Profiles. To open it manually: $profile_dir/WallpaperWizard-Test.mobileconfig"
     run_step 'Verify wallpaper profile installation' wait_for_profile
     log INFO 'Wallpaper profile installation verified.'
     if [[ -n "$check_in_url" ]]; then
