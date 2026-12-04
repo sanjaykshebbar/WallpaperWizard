@@ -3,7 +3,7 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme, ThemeName } from '../contexts/ThemeContext';
 import { WallpaperService } from '../services/wallpaperService';
@@ -756,7 +756,7 @@ export default function Admin() {
                       placeholder={settings?.hasPassword ? 'Leave blank to keep the saved password' : 'Required to push wallpapers'} />
                   </div>
                 </div>
-                <p className="text-[10px] text-slate-500 -mt-2">Save the password for the local ithelpdesk account. WallpaperWizard encrypts it and sends it only to approved devices whose SSH host key matches.</p>
+                <p className="text-[10px] text-slate-500 -mt-2">Save the password for the local ithelpdesk account. WallpaperWizard encrypts it and sends it only to approved devices whose SSH host key matches. <Link className="font-medium text-blue-700 underline underline-offset-2" to="/admin/documentation#safeguard-device-password">Safeguard the device password</Link></p>
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1" htmlFor="push-ranges">

@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { Link, useOutletContext } from 'react-router-dom';
+import { useEffect, type ReactNode } from 'react';
+import { Link, useLocation, useOutletContext } from 'react-router-dom';
 import { version } from '../../package.json';
 import type { SetupDownloadUrls } from '../types';
 import { DEVICE_ADMIN } from '../shared/deviceAccount';
@@ -139,6 +139,11 @@ export function ScriptChangeLog() {
 
 export function Documentation() {
   const setupScripts = useOutletContext<(SetupDownloadUrls & { serverAddress: string; setupToken?: string }) | undefined>();
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
+  }, [hash]);
+
   const sections = [
     ['how-it-works', 'How WallpaperWizard works'],
     ['setup-devices', 'Set up Windows PCs and MacBooks'],
@@ -146,6 +151,7 @@ export function Documentation() {
     ['assign-wallpapers', 'Assign and schedule wallpapers'],
     ['wallpaper-lock-preview', 'Wallpaper locks (work in progress)'],
     ['manage-access', 'Manage access and server data'],
+    ['safeguard-device-password', 'Safeguard the device password'],
     ['troubleshoot', 'Troubleshoot discovery and pushes']
   ];
 
@@ -228,9 +234,24 @@ export function Documentation() {
         <ul className={list}>
           <li>Superadmins manage users, device approvals, push settings, IP restrictions, and the audit log. Editors can manage wallpapers and request pushes to approved devices.</li>
           <li>In <strong>Account &amp; Security</strong>, enable two-factor authentication if required. <strong>Access Restrictions</strong> controls which IPs can access the dashboard.</li>
-          <li>The device password is encrypted on the server. The browser only receives an indicator that a password is saved. Keep the server on your managed network.</li>
-          <li>For a Docker installation, back up the <code>wallpaperwizard-data</code> volume. It contains the database, images, and generated encryption key. If you supply <code>WW_SECRET_KEY</code> externally, retain that value alongside your backup procedures so saved device credentials can be decrypted after restoring.</li>
+          <li>Back up the server’s <code>data</code> directory or the <code>wallpaperwizard-data</code> Docker volume. It contains the database and uploaded images.</li>
         </ul>
+      </Section>
+
+      <Section id="safeguard-device-password" title="Safeguard the device password">
+        <p>WallpaperWizard stores one shared password for the local <code>{DEVICE_ADMIN}</code> account. The server encrypts it with AES-256-GCM in <code>data/db.json</code>. The dashboard shows whether a password is saved. The server decrypts it for SSH sign-in to approved devices whose host key matches.</p>
+        <ul className={list}>
+          <li><strong>Use HTTPS for Push Settings.</strong> Enter or change the password over an HTTPS connection and restrict dashboard access to your management network. <a className={link} href="https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html">OWASP TLS guidance</a></li>
+          <li><strong>Keep the encryption key separate.</strong> Generate a random key in your secrets manager and supply it as <code>WW_SECRET_KEY</code> when the server starts. Keep the key out of Git and store any backup copy separately from database backups. By default, WallpaperWizard keeps a generated key in <code>data/secret.key</code> beside the database. <a className={link} href="https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html">OWASP secrets management</a></li>
+          <li><strong>Protect the storage and service account.</strong> On Windows, use NTFS permissions to limit access to <code>data</code> and its backups to the WallpaperWizard service account and authorized admins. The running service needs access to the key to decrypt the password. <a className={link} href="https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/icacls">Microsoft file permissions</a></li>
+          <li><strong>Limit SSH access to managed clients.</strong> Allow TCP 22 from the WallpaperWizard server’s IP, use a strong password dedicated to <code>{DEVICE_ADMIN}</code>, and verify devices before approving them. The shared password gives access to every managed client that uses it.</li>
+        </ul>
+        <h3 className="font-semibold text-slate-900">Switch or rotate the encryption key</h3>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li>Configure the new <code>WW_SECRET_KEY</code> and restart WallpaperWizard. Retain the previous key separately for any older backups you still need to restore.</li>
+          <li>Open <strong>Push Settings</strong> over HTTPS, re-enter the <code>{DEVICE_ADMIN}</code> password, and save it to encrypt it with the new key.</li>
+          <li>Test a push on one approved device and check <strong>Last push</strong> before pushing to the fleet.</li>
+        </ol>
       </Section>
 
       <Section id="troubleshoot" title="Troubleshoot discovery and pushes">
