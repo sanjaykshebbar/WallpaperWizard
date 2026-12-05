@@ -3,12 +3,14 @@
 param(
     [string]$ServerAddress,
     [uri]$OpenSshSource,
+    [uri]$WallpaperPolicyUrl,
     [switch]$OfflineOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $activity = 'WallpaperWizard Windows setup v1.6.0'
 $discoveryMarker = 'WW_WINDOWS_SHA256_7bd18925be67c4757a7dd7c9d4143179a406acd51120ae404b03a8c5d7daa69a'
+$wallpaperPolicyHash = 'c18f41952640c4409de731348922041e76746e5bc356246b4cd2d152494d9d97'
 
 function Show-WallpaperWizardStep {
     param([int]$Number, [string]$Message)
@@ -67,6 +69,39 @@ function Install-WallpaperWizardOpenSsh {
     if ($OfflineOnly) { throw 'Offline installation requires a matching OpenSSH Server package from WallpaperWizard.' }
     Write-Host 'Installing OpenSSH Server through Windows Update. This may take several minutes.'
     return Add-WindowsCapability -Online -Name $CapabilityName
+}
+
+function Enable-WallpaperWizardWallpaperPolicy {
+    if (-not $WallpaperPolicyUrl.IsAbsoluteUri -or $WallpaperPolicyUrl.Scheme -notin @('http', 'https') -or
+        $WallpaperPolicyUrl.UserInfo -or $WallpaperPolicyUrl.Query -or $WallpaperPolicyUrl.Fragment) {
+        throw 'WallpaperPolicyUrl must be the HTTP or HTTPS policy download URL from Push Settings.'
+    }
+
+    $folder = Join-Path $env:ProgramFiles 'WallpaperWizard'
+    $managedImage = Join-Path $folder 'WallpaperWizard.jpg'
+    $pendingPolicy = Join-Path $folder 'pending-wallpaper-lock.ps1'
+    $download = "$pendingPolicy.$([Guid]::NewGuid().ToString('N')).tmp"
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $WallpaperPolicyUrl -OutFile $download -TimeoutSec 30 -MaximumRedirection 0
+        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $wallpaperPolicyHash) {
+            throw 'Wallpaper policy checksum verification failed. Copy the current Windows setup command from Push Settings.'
+        }
+        if (Test-Path -LiteralPath $pendingPolicy -PathType Leaf) {
+            [IO.File]::Replace($download, $pendingPolicy, [NullString]::Value)
+        } else {
+            [IO.File]::Move($download, $pendingPolicy)
+        }
+
+        if (Test-Path -LiteralPath $managedImage -PathType Leaf) {
+            & ([scriptblock]::Create([IO.File]::ReadAllText($pendingPolicy)))
+            Remove-Item -LiteralPath $pendingPolicy -Force
+        } else {
+            Write-Host 'Wallpaper lock queued. It applies after the first WallpaperWizard push, once the managed image is available.'
+        }
+    } finally {
+        if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download -Force }
+    }
 }
 
 function Set-WallpaperWizardDiscoveryMarker {
@@ -215,6 +250,11 @@ try {
     Assert-WallpaperWizardSshBanner -Marker $discoveryMarker
     Set-WallpaperWizardFirewallRule -RemoteAddress $ServerAddress
     Write-Host "WallpaperWizard firewall rule allows TCP 22 from $ServerAddress."
+
+    if ($WallpaperPolicyUrl) {
+        Write-Host 'Configuring the Windows wallpaper lock.'
+        Enable-WallpaperWizardWallpaperPolicy
+    }
 
     Write-Host ''
     Write-Host 'Windows setup complete.' -ForegroundColor Green
