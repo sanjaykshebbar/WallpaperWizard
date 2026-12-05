@@ -226,6 +226,7 @@ export function Documentation() {
   const sections = [
     ['how-it-works', 'How WallpaperWizard works'],
     ['setup-devices', 'Set up Windows PCs and MacBooks'],
+    ['reserve-server-ip', 'Reserve the server’s LAN IP'],
     ['windows-openssh', 'Install Windows OpenSSH from WallpaperWizard'],
     ['discover-devices', 'Discover and approve devices'],
     ['assign-wallpapers', 'Assign and schedule wallpapers'],
@@ -273,6 +274,7 @@ export function Documentation() {
 
           <Section id="setup-devices" title="Set up Windows PCs and MacBooks">
             <ol className="list-decimal space-y-3 pl-5">
+              <li><a className={link} href="#reserve-server-ip">Reserve the server’s LAN IP</a> before sharing setup commands.</li>
               <li>Sign in as a superadmin. In <strong>Push Settings</strong>, save the password for the local <code>{DEVICE_ADMIN}</code> administrator account on your Windows PCs and MacBooks. Allow the MacBook account in Remote Login settings.</li>
               <li>Add the IP addresses or IPv4 CIDR ranges you manage, one per line. A single range can be as large as <code>/20</code>, and a scan checks up to 4,096 addresses across all ranges. The server must be able to reach device TCP port 22.</li>
               <li>
@@ -298,6 +300,17 @@ export function Documentation() {
                 ) : <p role="status">Loading setup commands…</p>}
               </li>
             </ol>
+          </Section>
+
+          <Section id="reserve-server-ip" title="Reserve the server’s LAN IP">
+            <p>Before enrolling clients, use your router or DHCP server to reserve the WallpaperWizard server’s LAN IPv4 address for the MAC address of the network adapter that reaches those clients. Wi-Fi and Ethernet have separate MAC addresses. Share the <code>/script</code> URL using the reserved address and your usual port. <a className={link} href="https://learn.microsoft.com/en-us/windows-server/networking/technologies/dhcp/dhcp-scopes#reservations">Microsoft DHCP reservation guidance</a></p>
+            <h3 className="font-semibold text-slate-900">If DHCP gives the server a different address</h3>
+            <ul className={list}>
+              <li><strong>Old links and commands can break.</strong> Dashboard bookmarks, shared <code>/script</code> links, and copied commands can still point to the old address. A client using an old command may fail to download its setup script or macOS profile.</li>
+              <li><strong>Windows discovery and pushes can time out.</strong> The client’s <code>WallpaperWizard-SSH-TCP</code> firewall rule allows TCP 22 from the server address supplied during setup. A new source address can be blocked even when the dashboard opens at its new address. <a className={link} href="https://learn.microsoft.com/en-us/troubleshoot/windows-server/system-management-components/troubleshoot-openssh-windows-firewall-port22">Microsoft OpenSSH firewall guidance</a></li>
+            </ul>
+            <h3 className="font-semibold text-slate-900">Recover after an address change</h3>
+            <p>Open the dashboard at the new address and share the updated <code>/script</code> link. Rerun the Windows setup command with the IPv4 address the server uses to reach the client. This updates the existing SSH firewall rule. Then scan again and retry the push.</p>
           </Section>
 
           <Section id="windows-openssh" title="Install Windows OpenSSH from WallpaperWizard">
@@ -401,7 +414,7 @@ export function Documentation() {
           <Section id="troubleshoot" title="Troubleshoot discovery and pushes">
             <ul className={list}>
               <li><strong>Device missing from Network inventory.</strong> Confirm it is awake and its IP is in a configured range. The neighbor cache is most useful when the server and device are on the same subnet.</li>
-              <li><strong>Windows PC missing or SSH times out.</strong> Check TCP 22, OpenSSH Server, and the client’s scoped firewall rule. If Ethernet and Wi-Fi share the client subnet, WallpaperWizard checks both server interfaces for an SSH response before signing in.</li>
+              <li><strong>Windows PC missing or SSH times out.</strong> Check TCP 22, OpenSSH Server, and the client’s scoped firewall rule. If Ethernet and Wi-Fi share the client subnet, WallpaperWizard checks both server interfaces for an SSH response before signing in. If the server moved, <a className={link} href="#reserve-server-ip">recover after a server IP change</a>.</li>
               <li><strong>MacBook missing from Discovered devices.</strong> Check Remote Login and TCP 22 from the server. Run the current MacBook setup command if needed.</li>
               <li><strong>Host key changed.</strong> Verify the device and new key with your administrator before approving the newly discovered record.</li>
               <li><strong>Authentication or account check failed.</strong> Verify the saved password, confirm that the local ithelpdesk account has administrator privileges, and check that it can sign in over SSH.</li>
