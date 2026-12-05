@@ -8,12 +8,20 @@ export const setupPaths = {
   macosProfile: "/setup/macos-wallpaper-test.mobileconfig",
 };
 
+export const windowsOpenSshPath = "/setup/windows-openssh";
+
+export function windowsOpenSshPackagePath(build: string, architecture: string): string | null {
+  if (!/^\d{5,6}$/.test(build) || !["amd64", "arm64", "x86"].includes(architecture)) return null;
+  return `${build}/${architecture}/OpenSSH-Server-Package~31bf3856ad364e35~${architecture}~~.cab`;
+}
+
 const scriptRevision = "7879d1489c4aecdbbbc8895fa2670ee2b2045cc1";
 const githubSource = `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${scriptRevision}`;
+const windowsSetupRevision = "35fe4a9bac633bb6f6ebc681ac406ac2829daea9";
 const windowsPolicyRevision = "da5f4efbb8a8cc325c225e72bd931081866d6db8";
 
 export const setupSourceUrls: SetupDownloadUrls = {
-  windows: `${githubSource}/public${setupPaths.windows}`,
+  windows: `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${windowsSetupRevision}/public${setupPaths.windows}`,
   windowsPolicy: `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${windowsPolicyRevision}/public${setupPaths.windowsPolicy}`,
   macos: `${githubSource}/public${setupPaths.macos}`,
   macosProfile: `${githubSource}/payload/lock-wallpaper-macos-test.mobileconfig`,

@@ -8,7 +8,7 @@ import { resolveWallpaper } from "../src/shared/resolveWallpaper";
 import { expandScanRange } from "../src/shared/ipMatch";
 import { probeBanner, fetchHostFingerprint, pushWallpaper, unlockWallpaperStore, lockWallpaperStore, publishProfileWallpaper, MAC_PROFILE_WALLPAPER, windowsApplyScript, macApplyScript } from "../devicePush";
 import { bannerOs, hasPinnedKey, isMacBook } from "../src/shared/deviceDiscovery";
-import { setupDownloadUrls, setupSourceUrls, pickLanIp } from "../src/shared/setupScripts";
+import { setupDownloadUrls, setupSourceUrls, pickLanIp, windowsOpenSshPackagePath } from "../src/shared/setupScripts";
 import { isDeviceAdminUsername } from "../src/shared/deviceAccount";
 import { collectLanHosts, hasWindowsPingReply, parseArpTable, isAppleMac, guessHostOs } from "../src/shared/networkScan";
 import { macSetupCommand, windowsSetupCommand } from "../src/shared/setupCommands";
@@ -96,11 +96,18 @@ test("setup prefers the server interface on the configured client subnet", () =>
 
 test("Windows setup passes the LAN server address and prompts when the host is ambiguous", () => {
   const url = "https://setup.example.test/setup/windows.ps1";
-  const command = "& ([scriptblock]::Create((irm 'https://setup.example.test/setup/windows.ps1')))";
+  const command = "& ([scriptblock]::Create((irm 'https://setup.example.test/setup/windows.ps1'))) -OpenSshSource 'https://setup.example.test/setup/windows-openssh'";
   assert.equal(windowsSetupCommand(url, "10.0.0.7"), `${command} -ServerAddress '10.0.0.7'`);
   assert.equal(windowsSetupCommand(url, "localhost"), command);
   assert.equal(windowsSetupCommand(url, "127.0.0.1"), command);
   assert.equal(windowsSetupCommand(url, "wizard.example.test"), command);
+});
+
+test("the OpenSSH package route selects only known architecture CAB files for valid build numbers", () => {
+  assert.equal(windowsOpenSshPackagePath("26100", "amd64"), "26100/amd64/OpenSSH-Server-Package~31bf3856ad364e35~amd64~~.cab");
+  assert.equal(windowsOpenSshPackagePath("26100", "arm64"), "26100/arm64/OpenSSH-Server-Package~31bf3856ad364e35~arm64~~.cab");
+  assert.equal(windowsOpenSshPackagePath("26100.1", "amd64"), null);
+  assert.equal(windowsOpenSshPackagePath("26100", "../db.json"), null);
 });
 
 const wp = (id: string, scope: "org" | "group" | "device", target: string | null, extra: object = {}) => ({

@@ -13,7 +13,7 @@ import { resolveWallpaper } from "./src/shared/resolveWallpaper";
 import { bannerOs, hasPinnedKey } from "./src/shared/deviceDiscovery";
 import { collectLanHosts, parseArpTable, guessHostOs, hasWindowsPingReply } from "./src/shared/networkScan";
 import { isDeviceAdminUsername, DEVICE_ADMIN } from "./src/shared/deviceAccount";
-import { setupDownloadUrls, setupPaths, setupSourceUrls, pickLanIp } from "./src/shared/setupScripts";
+import { setupDownloadUrls, setupPaths, setupSourceUrls, pickLanIp, windowsOpenSshPath, windowsOpenSshPackagePath } from "./src/shared/setupScripts";
 import { probeBanner, portOpen, fetchHostFingerprint, pushWallpaper, mapLimit } from "./devicePush";
 import type { Wallpaper, Device, WorkerStatus, NetworkHost } from "./src/types";
 
@@ -639,6 +639,21 @@ async function startServer() {
   app.use("/uploads", express.static(UPLOADS_DIR));
   app.get(setupPaths.windows, serveSetupAsset(setupSourceUrls.windows));
   app.get(setupPaths.windowsPolicy, serveSetupAsset(setupSourceUrls.windowsPolicy, "text/plain", "lock-wallpaper-windows.ps1"));
+  app.get(`${windowsOpenSshPath}/:build/:architecture`, (req, res, next) => {
+    const file = windowsOpenSshPackagePath(req.params.build, req.params.architecture);
+    const ip = normalizeIp(req.socket.remoteAddress || "");
+    res.set("Cache-Control", "no-store");
+    if (!file || (!isLoopback(ip) && !ipIsAllowed(ip, readDb().push.scanRanges))) return res.sendStatus(404);
+    res.sendFile(file, {
+      root: path.join(DATA_DIR, "windows-openssh"),
+      cacheControl: false,
+      headers: { "Content-Type": "application/vnd.ms-cab-compressed", "X-Content-Type-Options": "nosniff" },
+    }, error => {
+      if (!error) return;
+      if (res.headersSent) return next(error);
+      res.sendStatus((error as { status?: number }).status === 404 ? 404 : 500);
+    });
+  });
   app.get(setupPaths.macos, serveSetupAsset(setupSourceUrls.macos));
   app.get(setupPaths.macosProfile, serveSetupAsset(setupSourceUrls.macosProfile, "application/x-apple-aspen-config"));
   app.post("/setup/macos-check-in", async (req, res) => {

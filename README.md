@@ -87,6 +87,12 @@ WallpaperWizard signs in as the local administrator `ithelpdesk` on Windows and 
 
 The setup commands check the local account and its administrator privileges before configuring discovery. **Push** reapplies the current assignment. It uploads the image when the client has no copy with a matching SHA-256 checksum.
 
+### Windows OpenSSH from WallpaperWizard
+
+From Microsoft’s matching Windows 11 Languages and Optional Features ISO or Windows 10 Features on Demand ISO, copy the original OpenSSH Server CAB to the WallpaperWizard server. For an x64 client, use `data/windows-openssh/<build>/amd64/OpenSSH-Server-Package~31bf3856ad364e35~amd64~~.cab`. Use the client's Windows build number and architecture. Docker uses the same layout under `/app/data`. [Microsoft offline installation guide](https://learn.microsoft.com/en-us/troubleshoot/windows-server/system-management-components/cant-install-openssh-features#download-the-fod-iso-images)
+
+Add the client to the scan ranges and run the current command from **Push Settings** on the client. The setup script installs the matching CAB using Windows servicing with `-LimitAccess`. A missing package triggers Windows Update unless the command includes `-OfflineOnly`. Computers with OpenSSH Server already installed skip the download.
+
 ## Wallpaper locks
 
 - **macOS payload.** The [wallpaper profile](public/setup/lock-wallpaper-macos.mobileconfig) and [removable test profile](payload/lock-wallpaper-macos-test.mobileconfig) point to `~/.wallpaper/WallpaperWizard.jpg`. Replace an older profile with the matching updated file, then push to populate the new path. To restrict removal to helpdesk, deploy through MDM and configure the helpdesk role there. [Apple profile management](https://support.apple.com/guide/deployment/intro-to-device-management-depc0aadd3fe/web)

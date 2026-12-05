@@ -94,6 +94,9 @@ export function ScriptChangeLog() {
   return (
     <Article>
       <p>The setup scripts prepare Windows PCs and MacBooks for discovery and wallpaper delivery. Use the current commands in Push Settings when configuring a device.</p>
+      <Section id="script-windows-openssh" title="Windows OpenSSH from WallpaperWizard">
+        <p>Windows setup checks WallpaperWizard for a matching OpenSSH Server package before using Windows Update. <Link className={link} to="/admin/documentation#windows-openssh">Stage the Microsoft package</Link></p>
+      </Section>
       <Section id="script-windows-policy" title="Windows desktop wallpaper policy">
         <p>The Windows lock script now configures both desktop policies and uses a protected image that WallpaperWizard refreshes during pushes. <Link className={link} to="/admin/documentation#wallpaper-lock-preview">Enable or remove the Windows lock</Link></p>
       </Section>
@@ -150,6 +153,7 @@ export function Documentation() {
   const sections = [
     ['how-it-works', 'How WallpaperWizard works'],
     ['setup-devices', 'Set up Windows PCs and MacBooks'],
+    ['windows-openssh', 'Install Windows OpenSSH from WallpaperWizard'],
     ['discover-devices', 'Discover and approve devices'],
     ['assign-wallpapers', 'Assign and schedule wallpapers'],
     ['wallpaper-lock-preview', 'Wallpaper locks'],
@@ -191,6 +195,7 @@ export function Documentation() {
                 <p>Open Windows PowerShell with <strong>Run as administrator</strong> and run this command.</p>
                 <pre className={commandBlock}><code>{windowsSetupCommand(setupScripts.windows, setupScripts.serverAddress)}</code></pre>
                 <p className="mt-2">If prompted, enter the WallpaperWizard server’s IPv4 address. Use the address the server connects from when it scans this PC.</p>
+                <p className="mt-2"><a className={link} href="#windows-openssh">Install OpenSSH from the WallpaperWizard server</a> to avoid a Windows Update download on each client.</p>
                 <h3 className="mt-3 font-semibold text-slate-900">MacBook</h3>
                 <p>Open Terminal and run the setup script with <code>sudo</code>.</p>
                 <pre className={commandBlock}><code>{macSetupCommand(setupScripts.macos, setupScripts.macosProfile, { token: setupScripts.setupToken })}</code></pre>
@@ -205,6 +210,16 @@ export function Documentation() {
             ) : <p role="status">Loading setup commands…</p>}
           </li>
         </ol>
+      </Section>
+
+      <Section id="windows-openssh" title="Install Windows OpenSSH from WallpaperWizard">
+        <p>Stage the Microsoft OpenSSH Server Features on Demand package once per Windows build and architecture. Clients in the configured scan ranges can then download it directly from WallpaperWizard and install it with Windows servicing. <a className={link} href="https://learn.microsoft.com/en-us/troubleshoot/windows-server/system-management-components/cant-install-openssh-features#download-the-fod-iso-images">Microsoft offline installation guide</a></p>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li>Use <code>winver</code> to find the client’s build number before the first dot. Get the matching Windows 11 Languages and Optional Features ISO or Windows 10 Features on Demand ISO from Microsoft.</li>
+          <li>Mount the ISO and copy the original <code>OpenSSH-Server-Package~31bf3856ad364e35~amd64~~.cab</code> into <code>data/windows-openssh/&lt;build&gt;/amd64/</code> on the WallpaperWizard server. For ARM64 or 32-bit Windows, use the package and folder for <code>arm64</code> or <code>x86</code>. For Docker, the folder belongs under <code>/app/data</code> in the data volume.</li>
+          <li>Run the latest command from <strong>Push Settings</strong> in elevated Windows PowerShell using the server’s LAN address. Setup identifies the build and architecture automatically and skips this step if OpenSSH Server is already installed.</li>
+        </ol>
+        <p>If the server has no matching package available, the regular setup command falls back to Windows Update. Append <code>-OfflineOnly</code> to stop instead of using Windows Update.</p>
       </Section>
 
       <Section id="discover-devices" title="Discover and approve devices">

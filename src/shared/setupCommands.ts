@@ -1,7 +1,9 @@
 import { isValidAllowlistEntry } from "./ipMatch";
+import { windowsOpenSshPath } from "./setupScripts";
 
 export function windowsSetupCommand(scriptUrl: string, serverHost: string): string {
-  const command = `& ([scriptblock]::Create((irm '${scriptUrl.replaceAll("'", "''")}')))`;
+  const packageUrl = new URL(windowsOpenSshPath, scriptUrl).href;
+  const command = `& ([scriptblock]::Create((irm '${scriptUrl.replaceAll("'", "''")}'))) -OpenSshSource '${packageUrl}'`;
   const firstOctet = Number(serverHost.split(".")[0]);
   const isServerIp = /^\d+(\.\d+){3}$/.test(serverHost) && isValidAllowlistEntry(serverHost) &&
     firstOctet > 0 && firstOctet !== 127 && firstOctet < 224;
