@@ -146,6 +146,11 @@ if (-not $local.Enabled -or $identity.User.Value -ne $local.SID.Value -or
     -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }
 Write-Output 'WW_LOCAL_ADMIN'`);
 
+// Windows OpenSSH can launch cmd.exe, whose command line cannot hold the full wallpaper script.
+const windowsApplyCommand = powershell(`$ErrorActionPreference = 'Stop'
+$reader = [IO.StreamReader]::new([Console]::OpenStandardInput())
+& ([scriptblock]::Create($reader.ReadToEnd()))`);
+
 const macAdminCheck = `local_uid=$(/usr/bin/dscl /Local/Default -read /Users/${DEVICE_ADMIN} UniqueID | /usr/bin/awk '$1 == "UniqueID:" { print $2 }')
 [ -n "$local_uid" ] && [ "$local_uid" != 0 ] && [ "$(/usr/bin/id -u)" = "$local_uid" ] &&
   [ "$(/usr/bin/id -un)" = "${DEVICE_ADMIN}" ] &&
@@ -378,7 +383,7 @@ export async function pushWallpaper(
         if (prepared.code !== 0) throw new Error(prepared.stderr || "Could not prepare the Windows wallpaper upload.");
         await upload(client, `/C:/ProgramData/WallpaperWizard/${image.name}`, image.data);
       }
-      const res = await exec(client, powershell(windowsApplyScript(imagePath, imageHash)));
+      const res = await exec(client, windowsApplyCommand, windowsApplyScript(imagePath, imageHash));
       if (res.code !== 0 || !/APPLIED|PENDING_LOGON/.test(res.stdout)) {
         return { ok: false, applied: false, os, hostname, message: (res.stderr || res.stdout || `exit code ${res.code}`).slice(0, 300) };
       }

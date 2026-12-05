@@ -373,6 +373,7 @@ test("Windows and macOS reapply matching images and transfer changed images", as
   const ok = ssh2.utils.sftp.STATUS_CODE.OK;
   let platform: "windows" | "macos" = "windows";
   const transfers: Buffer[] = [];
+  const windowsScripts: string[] = [];
   let applied = 0;
   const server = new ssh2.Server({ hostKeys: [testHostKey] }, client => {
     client.on("authentication", ctx => ctx.method === "password" ? ctx.accept() : ctx.reject());
@@ -390,16 +391,33 @@ test("Windows and macOS reapply matching images and transfer changed images", as
       });
       session.on("exec", (accept, _reject, { command }) => {
         const stream = accept();
-        stream.on("data", () => {});
+        if (platform === "windows" && command.length > 8191) {
+          stream.stderr.write("The command line is too long.");
+          stream.exit(1);
+          stream.end();
+          return;
+        }
         const encoded = command.split("-EncodedCommand ")[1];
         const script = encoded ? Buffer.from(encoded, "base64").toString("utf16le") : command;
+        if (script.includes("[Console]::OpenStandardInput()")) {
+          const chunks: Buffer[] = [];
+          stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+          stream.on("end", () => {
+            windowsScripts.push(Buffer.concat(chunks).toString("utf8"));
+            applied++;
+            stream.exit(0);
+            stream.end("APPLIED:desktop-user");
+          });
+          return;
+        }
+        stream.on("data", () => {});
         let stdout = "";
         if (script === "hostname") stdout = "test-device";
         if (script === "uname -s" && platform === "macos") stdout = "Darwin";
         if (script === "$env:OS" && platform === "windows") stdout = "Windows_NT";
         if (script.includes("WW_LOCAL_ADMIN")) stdout = "WW_LOCAL_ADMIN";
         if (script.includes("SPHardwareDataType")) stdout = "MacBook Pro";
-        if (script.includes("Register-ScheduledTask") || script.includes('tell application "System Events"')) {
+        if (script.includes('tell application "System Events"')) {
           applied++;
           stdout = "APPLIED:desktop-user";
         } else if (script.includes("Get-FileHash")) {
@@ -436,6 +454,10 @@ test("Windows and macOS reapply matching images and transfer changed images", as
       assert.match(result.message, /^Applied wallpaper/);
     }
     assert.deepEqual(transfers, [newImage, newImage]);
+    assert.deepEqual(windowsScripts, [
+      windowsApplyScript("C:\\ProgramData\\WallpaperWizard\\wallpaper-cached.jpg", cachedHash),
+      windowsApplyScript("C:\\ProgramData\\WallpaperWizard\\wallpaper-next.jpg", createHash("sha256").update(newImage).digest("hex")),
+    ]);
     assert.equal(applied, 4);
   } finally {
     ssh2.Client.prototype.connect = realConnect;
