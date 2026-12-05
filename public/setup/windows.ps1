@@ -1,6 +1,10 @@
 # Description: Enable OpenSSH and advertise the WallpaperWizard Windows discovery marker.
 # Run once in an elevated Windows PowerShell. The script contains no credentials.
-param([string]$ServerAddress)
+param(
+    [string]$ServerAddress,
+    [uri]$OpenSshSource,
+    [switch]$OfflineOnly
+)
 
 $ErrorActionPreference = 'Stop'
 $activity = 'WallpaperWizard Windows setup v1.6.0'
@@ -10,6 +14,59 @@ function Show-WallpaperWizardStep {
     param([int]$Number, [string]$Message)
     Write-Host ("[{0}/4] {1}" -f $Number, $Message) -ForegroundColor Cyan
     Write-Progress -Activity $activity -Status $Message -PercentComplete (($Number - 1) * 25)
+}
+
+function Install-WallpaperWizardOpenSsh {
+    param([string]$CapabilityName)
+
+    if ($OpenSshSource) {
+        if (-not $OpenSshSource.IsAbsoluteUri -or $OpenSshSource.Scheme -notin @('http', 'https') -or
+            $OpenSshSource.UserInfo -or $OpenSshSource.Query -or $OpenSshSource.Fragment) {
+            throw 'OpenSshSource must be the HTTP or HTTPS package URL from Push Settings.'
+        }
+
+        $build = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber).CurrentBuildNumber
+        $architecture = if ([Environment]::Is64BitOperatingSystem) {
+            $processor = Get-CimInstance -ClassName Win32_Processor -Property Architecture | Select-Object -First 1
+            switch ($processor.Architecture) {
+                9 { 'amd64' }
+                12 { 'arm64' }
+            }
+        } else {
+            'x86'
+        }
+        if ($build -notmatch '^\d{5,6}$' -or -not $architecture) {
+            throw 'Could not identify a supported Windows build and architecture for the offline package.'
+        }
+
+        $packageUrl = "$($OpenSshSource.AbsoluteUri.TrimEnd('/'))/$build/$architecture"
+        $stage = Join-Path ([IO.Path]::GetTempPath()) "WallpaperWizard-OpenSSH-$([Guid]::NewGuid().ToString('N'))"
+        $cab = Join-Path $stage "OpenSSH-Server-Package~31bf3856ad364e35~${architecture}~~.cab"
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        try {
+            Write-Host "Checking WallpaperWizard for OpenSSH Server (Windows build $build, $architecture)."
+            $packageAvailable = $true
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri $packageUrl -OutFile $cab -TimeoutSec 45 -MaximumRedirection 0
+            } catch {
+                if ($_.Exception.Response.StatusCode -ne 404) { throw }
+                $packageAvailable = $false
+            }
+            if ($packageAvailable) {
+                Write-Host 'Installing OpenSSH Server from the WallpaperWizard package. Windows Update is disabled for this installation.'
+                return Add-WindowsCapability -Online -Name $CapabilityName -Source $stage -LimitAccess
+            }
+        } finally {
+            if (Test-Path -LiteralPath $cab) { Remove-Item -LiteralPath $cab -Force }
+            Remove-Item -LiteralPath $stage -Force
+        }
+
+        Write-Warning "WallpaperWizard did not provide a package for Windows build $build ($architecture). Check the package folder and scan ranges in Documentation."
+    }
+
+    if ($OfflineOnly) { throw 'Offline installation requires a matching OpenSSH Server package from WallpaperWizard.' }
+    Write-Host 'Installing OpenSSH Server through Windows Update. This may take several minutes.'
+    return Add-WindowsCapability -Online -Name $CapabilityName
 }
 
 function Set-WallpaperWizardDiscoveryMarker {
@@ -140,8 +197,7 @@ try {
     $feature = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
     if (-not $feature) { throw 'OpenSSH Server is unavailable. Check Windows Optional Features or ask your Windows administrator.' }
     if ($feature.State -ne 'Installed') {
-        Write-Host 'Installing OpenSSH Server. Windows may take several minutes to download the feature.'
-        $install = Add-WindowsCapability -Online -Name $feature.Name
+        $install = Install-WallpaperWizardOpenSsh -CapabilityName $feature.Name
         if ($install.RestartNeeded) { throw 'Restart Windows to finish installing OpenSSH Server, then run this setup again.' }
     } else {
         Write-Host 'OpenSSH Server is already installed.'
