@@ -383,7 +383,7 @@ export default function Admin() {
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-3 sm:p-8 space-y-6">
+        <div key={referencePage ? pageTitle : 'dashboard'} className="flex-1 overflow-y-auto p-3 sm:p-8 space-y-6">
           <Outlet context={setupScripts} />
           {!referencePage && message && (
             <div role="status" className={`text-xs rounded-lg p-3 flex items-start gap-2 border font-medium ${message.ok ? 'bg-emerald-50 border-emerald-100 text-emerald-700' : 'bg-red-50 border-red-100 text-red-700'}`}>
