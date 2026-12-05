@@ -784,6 +784,7 @@ export default function Admin() {
                   <h2 className="font-bold text-slate-900 text-sm">One-line device setup</h2>
                   <p className="mt-1">Run the current command as administrator on each device. The script enables SSH and ensures the local ithelpdesk administrator account. Then scan, approve the device, and push — the first push confirms it signed in and marks it Managed.</p>
                   <p className="mt-1">Open the dashboard using a LAN address or hostname that your devices can reach.</p>
+                  <p className="mt-1"><a className="font-medium text-blue-700 underline underline-offset-2" href="/script" target="_blank" rel="noreferrer">Open the public Scripts page</a> to share both commands with device users.</p>
                 </div>
                 <div>
                   <h3 className="font-semibold text-slate-800 mb-1 flex items-center gap-1.5"><Monitor className="w-3.5 h-3.5 text-blue-600" /> Windows 10/11 — elevated PowerShell</h3>

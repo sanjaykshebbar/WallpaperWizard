@@ -43,8 +43,11 @@ network blocks NAT'd traffic, use `network_mode: host`.
 
 ## Device prerequisites (one-time)
 
-Each device needs SSH turned on once. Push Settings and Documentation show the setup commands. Run the
-Windows command in an elevated PowerShell and the MacBook command with sudo in Terminal. WallpaperWizard
+Each device needs SSH turned on once. Open the public `/script` page using the server's LAN address
+and usual port to copy the setup command without a dashboard account. The administrator then scans
+for and approves the device. Push Settings and Documentation also show the commands.
+
+Run the Windows command in elevated PowerShell and the MacBook command with sudo in Terminal. WallpaperWizard
 fetches the scripts from a pinned revision of the public `WallpaperWizard` GitHub repository. The server
 needs HTTPS access to `raw.githubusercontent.com`.
 

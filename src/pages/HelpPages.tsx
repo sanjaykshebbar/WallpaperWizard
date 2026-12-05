@@ -39,6 +39,7 @@ export function ChangeLog() {
               <li><strong>OpenSSH from WallpaperWizard.</strong> Windows setup can install a matching Microsoft CAB served over the LAN, with an offline-only option. <Link className={link} to="/admin/documentation#windows-openssh">Stage a package</Link></li>
               <li><strong>Windows push reliability.</strong> The server sends the script over SSH input to avoid the Windows command-line length limit.</li>
               <li><strong>Windows setup applies the wallpaper lock.</strong> The command applies the policy immediately when the client has a managed image, or queues it for the first push. <Link className={link} to="/admin/documentation#wallpaper-lock-preview">Verify the lock</Link></li>
+              <li><strong>Public Scripts page.</strong> Device users can copy the Windows and MacBook setup commands without a dashboard account. <Link className={link} to="/script">Open Scripts</Link></li>
               <li><strong>Documentation.</strong> The new delivery diagram traces discovery, upload and client responses. The credential guide covers storage, rotation and disposal. <Link className={link} to="/admin/documentation">View documentation</Link></li>
             </ul>
           </div>

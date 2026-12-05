@@ -1,15 +1,16 @@
 /**
- * Routes and guards. Every page is dashboard surface, so all are IP-gated.
+ * The Scripts page is public. Dashboard routes use the access and sign-in guards.
  */
 
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import AccessGate from './components/AccessGate';
 import Setup from './pages/Setup';
 import Login from './pages/Login';
 import Admin from './pages/Admin';
+import Scripts from './pages/Scripts';
 import { ChangeLog, Documentation, ScriptChangeLog } from './pages/HelpPages';
 
 function Spinner({ label }: { label: string }) {
@@ -30,34 +31,31 @@ function ProtectedAdminRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-function AppRouting() {
+function DashboardGate() {
   const { isInitialising } = useAuth();
   if (isInitialising) return <Spinner label="Starting WallpaperWizard…" />;
 
-  return (
-    <Router>
-      <AccessGate>
-        <Routes>
-          <Route path="/setup" element={<Setup />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/admin" element={<ProtectedAdminRoute><Admin /></ProtectedAdminRoute>}>
-            <Route path="changelog" element={<ChangeLog />} />
-            <Route path="script-changelog" element={<ScriptChangeLog />} />
-            <Route path="documentation" element={<Documentation />} />
-          </Route>
-          <Route path="*" element={<Navigate to="/admin" replace />} />
-        </Routes>
-      </AccessGate>
-    </Router>
-  );
+  return <AccessGate><Outlet /></AccessGate>;
 }
 
 export default function App() {
   return (
     <ThemeProvider>
-      <AuthProvider>
-        <AppRouting />
-      </AuthProvider>
+      <Router>
+        <Routes>
+          <Route path="/script" element={<Scripts />} />
+          <Route element={<AuthProvider><DashboardGate /></AuthProvider>}>
+            <Route path="/setup" element={<Setup />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/admin" element={<ProtectedAdminRoute><Admin /></ProtectedAdminRoute>}>
+              <Route path="changelog" element={<ChangeLog />} />
+              <Route path="script-changelog" element={<ScriptChangeLog />} />
+              <Route path="documentation" element={<Documentation />} />
+            </Route>
+            <Route path="*" element={<Navigate to="/admin" replace />} />
+          </Route>
+        </Routes>
+      </Router>
     </ThemeProvider>
   );
 }

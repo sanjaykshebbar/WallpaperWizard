@@ -55,6 +55,9 @@ test("MacBook setup command passes the test profile URL on the setup server", ()
   const preview = macSetupCommand(urls.macos, urls.macosProfile, { token: "a".repeat(64), dryRun: true });
   assert.ok(preview.endsWith("--dry-run)"));
   assert.ok(!preview.includes("--check-in-token") && !preview.includes("then exit"));
+  const publicCommand = macSetupCommand(urls.macos, urls.macosProfile);
+  assert.ok(publicCommand.includes("--wallpaper-profile 'https://setup.example.test/setup/macos-wallpaper-test.mobileconfig'"));
+  assert.doesNotMatch(publicCommand, /--check-in-(url|token)/);
 });
 
 test("MacBook setup verifies the removable test profile before opening it", () => {
