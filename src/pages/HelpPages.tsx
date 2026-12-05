@@ -38,6 +38,7 @@ export function ChangeLog() {
             <ul className="space-y-3">
               <li><strong>OpenSSH from WallpaperWizard.</strong> Windows setup can install a matching Microsoft CAB served over the LAN, with an offline-only option. <Link className={link} to="/admin/documentation#windows-openssh">Stage a package</Link></li>
               <li><strong>Windows push reliability.</strong> The server sends the script over SSH input to avoid the Windows command-line length limit.</li>
+              <li><strong>Windows setup applies the wallpaper lock.</strong> The command applies the policy immediately when the client has a managed image, or queues it for the first push. <Link className={link} to="/admin/documentation#wallpaper-lock-preview">Verify the lock</Link></li>
               <li><strong>Documentation.</strong> The new delivery diagram traces discovery, upload and client responses. The credential guide covers storage, rotation and disposal. <Link className={link} to="/admin/documentation">View documentation</Link></li>
             </ul>
           </div>
@@ -120,7 +121,7 @@ export function ScriptChangeLog() {
       </Section>
       <Section id="script-windows-policy" title="Windows desktop wallpaper policy">
         <p><time dateTime="2026-12-04" className="font-medium text-slate-500">4 Dec 2026</time></p>
-        <p>The Windows lock script now configures both desktop policies and uses a protected image that WallpaperWizard refreshes during pushes. <Link className={link} to="/admin/documentation#wallpaper-lock-preview">Enable or remove the Windows lock</Link></p>
+        <p>The command from Push Settings verifies and stages the policy script. It applies the lock immediately when a managed image exists, or queues it for the first push. The standalone script supports setup and rollback. <Link className={link} to="/admin/documentation#wallpaper-lock-preview">Enable or remove the Windows lock</Link></p>
       </Section>
       <Section id="script-v1-6-0" title="v1.6.0 · MacBook setup and check-in">
         <p>MacBook setup shows a spinner in Terminal and keeps detailed step output in its log. It verifies the installed test profile, then checks in with the server for approval.</p>
@@ -332,11 +333,11 @@ export function Documentation() {
             <p>On Windows Pro, Enterprise, and Education, the local script enables <strong>Prevent changing desktop background</strong> and <strong>Desktop Wallpaper</strong> for existing and future user profiles, with the local <code>{DEVICE_ADMIN}</code> profile exempt. WallpaperWizard publishes the assigned wallpaper to <code>%ProgramFiles%\WallpaperWizard\WallpaperWizard.jpg</code>. Standard users have read access to that copy, and subsequent pushes refresh it when the image changes. <a className={link} href="https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#wallpaper">Microsoft Desktop Wallpaper policy</a></p>
             <ol className="list-decimal space-y-2 pl-5">
               <li>Sign in to Windows once as <code>{DEVICE_ADMIN}</code> to create its exempt profile.</li>
-              <li>Push a wallpaper to this PC from WallpaperWizard to prepare the managed image.</li>
-              <li>{setupScripts?.windowsPolicy ? <a className={link} href={setupScripts.windowsPolicy} download>Download the Windows policy script</a> : 'Download the Windows policy script'} and review it. From the download folder in elevated Windows PowerShell, run <code>Unblock-File .\lock-wallpaper-windows.ps1</code>, then <code>powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\lock-wallpaper-windows.ps1</code>.</li>
+              <li>Run the current Windows command from <strong>Push Settings</strong> in elevated PowerShell, including on clients set up with an earlier command. When the client already has a managed image, setup applies the lock immediately. Otherwise, approve the client and push a wallpaper to apply the queued policy.</li>
               <li>Sign out and back in as a standard user. Confirm the managed wallpaper is visible and the Background controls in Personalization are disabled.</li>
             </ol>
-            <p>To remove WallpaperWizard’s settings, add <code>-Unlock</code> to the end of the command and sign in again. Review any existing Group Policy or MDM wallpaper settings if they conflict with the local lock. Local administrators can override local policies.</p>
+            <p>For standalone setup or rollback, {setupScripts?.windowsPolicy ? <a className={link} href={setupScripts.windowsPolicy} download>download the Windows policy script</a> : 'download the Windows policy script'} and review it. From the download folder in elevated Windows PowerShell, run <code>Unblock-File .\lock-wallpaper-windows.ps1</code>, then <code>powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\lock-wallpaper-windows.ps1</code>. Add <code>-Unlock</code> to remove the settings or cancel a queued lock, then sign in again.</p>
+            <p>Review any Group Policy or MDM wallpaper settings that conflict with the local lock. Local administrators can override local policies.</p>
           </Section>
 
           <Section id="manage-access" title="Manage access and server data">

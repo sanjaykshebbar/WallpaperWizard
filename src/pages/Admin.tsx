@@ -790,7 +790,7 @@ export default function Admin() {
                   {setupScripts && <pre className="bg-slate-900 text-slate-100 rounded-lg p-2.5 text-[10px] overflow-x-auto whitespace-pre-wrap select-all">{windowsSetupCommand(setupScripts.windows, setupScripts.serverAddress)}</pre>}
                   <p className="mt-1">If prompted, enter the WallpaperWizard server’s IPv4 address. Windows setup verifies the SSH banner and adds a firewall rule for that address.</p>
                   <p className="mt-1">Stage the Microsoft package once to <Link className="font-medium text-blue-700 underline underline-offset-2" to="/admin/documentation#windows-openssh">install OpenSSH from WallpaperWizard</Link>.</p>
-                  <Link className="mt-1 inline-block font-medium text-blue-700 underline underline-offset-2" to="/admin/documentation#wallpaper-lock-preview">Enable the Windows desktop wallpaper policy</Link>
+                  <p className="mt-1">This command applies the <Link className="font-medium text-blue-700 underline underline-offset-2" to="/admin/documentation#wallpaper-lock-preview">Windows wallpaper lock</Link> when a managed image is available. For new clients, it queues the lock for the first push.</p>
                 </div>
                 <div>
                   <h3 className="font-semibold text-slate-800 mb-1 flex items-center gap-1.5"><Apple className="w-3.5 h-3.5" /> MacBook — Terminal</h3>

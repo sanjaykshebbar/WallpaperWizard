@@ -191,6 +191,16 @@ if (-not (Test-Path -LiteralPath $managedImage -PathType Leaf) -or
     if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged }
   }
 }
+$pendingPolicy = Join-Path (Split-Path -Parent $managedImage) 'pending-wallpaper-lock.ps1'
+if (Test-Path -LiteralPath $pendingPolicy -PathType Leaf) {
+  try {
+    & ([scriptblock]::Create([IO.File]::ReadAllText($pendingPolicy)))
+    Remove-Item -LiteralPath $pendingPolicy -Force
+  } catch {
+    [Console]::Error.WriteLine("Could not apply the queued Windows wallpaper lock. $($_.Exception.Message)")
+    exit 1
+  }
+}
 $setter = '${WIN_DIR}\\set-wallpaper.ps1'
 @'
 $ErrorActionPreference = 'Stop'

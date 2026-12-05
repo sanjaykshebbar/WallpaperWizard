@@ -17,8 +17,8 @@ export function windowsOpenSshPackagePath(build: string, architecture: string): 
 
 const scriptRevision = "7879d1489c4aecdbbbc8895fa2670ee2b2045cc1";
 const githubSource = `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${scriptRevision}`;
-const windowsSetupRevision = "35fe4a9bac633bb6f6ebc681ac406ac2829daea9";
-const windowsPolicyRevision = "da5f4efbb8a8cc325c225e72bd931081866d6db8";
+const windowsSetupRevision = "436322d73d71e9b82f976f94a2ad9fe398d820bb";
+const windowsPolicyRevision = "199278175ef7644109f218ecb26ebd2f57900da2";
 
 export const setupSourceUrls: SetupDownloadUrls = {
   windows: `https://raw.githubusercontent.com/sanjaykshebbar/WallpaperWizard/${windowsSetupRevision}/public${setupPaths.windows}`,

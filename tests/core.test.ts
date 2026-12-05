@@ -74,6 +74,15 @@ test("setup scripts report the app release version", () => {
   assert.ok(macos.includes(`readonly version=${version}\n`));
 });
 
+test("Windows setup verifies the downloaded wallpaper policy before queuing it", () => {
+  const policy = fs.readFileSync(new URL("../public/setup/lock-wallpaper-windows.ps1", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const setup = fs.readFileSync(new URL("../public/setup/windows.ps1", import.meta.url), "utf8");
+  const expected = createHash("sha256").update(policy).digest("hex");
+  assert.ok(setup.includes(`$wallpaperPolicyHash = '${expected}'`));
+  const verify = setup.indexOf("(Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $wallpaperPolicyHash");
+  assert.ok(verify >= 0 && verify < setup.indexOf("[IO.File]::Move($download, $pendingPolicy)"));
+});
+
 test("pickLanIp returns the first non-internal IPv4, skipping loopback and IPv6", () => {
   assert.equal(pickLanIp({
     lo0: [{ family: "IPv4", internal: true, address: "127.0.0.1" }],
@@ -96,7 +105,7 @@ test("setup prefers the server interface on the configured client subnet", () =>
 
 test("Windows setup passes the LAN server address and prompts when the host is ambiguous", () => {
   const url = "https://setup.example.test/setup/windows.ps1";
-  const command = "& ([scriptblock]::Create((irm 'https://setup.example.test/setup/windows.ps1'))) -OpenSshSource 'https://setup.example.test/setup/windows-openssh'";
+  const command = "& ([scriptblock]::Create((irm 'https://setup.example.test/setup/windows.ps1'))) -OpenSshSource 'https://setup.example.test/setup/windows-openssh' -WallpaperPolicyUrl 'https://setup.example.test/setup/lock-wallpaper-windows.ps1'";
   assert.equal(windowsSetupCommand(url, "10.0.0.7"), `${command} -ServerAddress '10.0.0.7'`);
   assert.equal(windowsSetupCommand(url, "localhost"), command);
   assert.equal(windowsSetupCommand(url, "127.0.0.1"), command);
@@ -367,6 +376,10 @@ test("Windows pushes publish the protected JPEG used by the optional desktop wal
   assert.match(script, /\[Drawing\.Imaging\.ImageFormat\]::Jpeg/);
   assert.ok(script.includes("Get-Content -LiteralPath $sourceHash"));
   assert.ok(script.includes(hash.toUpperCase()));
+  assert.ok(script.includes("pending-wallpaper-lock.ps1"));
+  const publish = script.indexOf("[IO.File]::Move($staged, $managedImage)");
+  const applyPolicy = script.indexOf("ReadAllText($pendingPolicy)");
+  assert.ok(publish >= 0 && applyPolicy > publish, "publish the managed image before running the queued policy");
   assert.ok(policy.includes("Name 'NoChangingWallPaper' -PropertyType DWord -Value 1"));
   assert.ok(policy.includes("Name 'Wallpaper' -PropertyType String -Value $managedImage"));
   assert.ok(policy.includes("Name 'WallpaperStyle' -PropertyType String -Value '4'"));
