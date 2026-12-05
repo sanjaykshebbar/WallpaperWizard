@@ -6,7 +6,7 @@ import fs from "node:fs";
 import ssh2 from "ssh2";
 import { resolveWallpaper } from "../src/shared/resolveWallpaper";
 import { expandScanRange } from "../src/shared/ipMatch";
-import { probeBanner, fetchHostFingerprint, pushWallpaper, unlockWallpaperStore, lockWallpaperStore, publishProfileWallpaper, MAC_PROFILE_WALLPAPER, windowsApplyScript, macApplyScript } from "../devicePush";
+import { probeBanner, probeSshEndpoint, fetchHostFingerprint, pushWallpaper, unlockWallpaperStore, lockWallpaperStore, publishProfileWallpaper, MAC_PROFILE_WALLPAPER, windowsApplyScript, macApplyScript } from "../devicePush";
 import { bannerOs, hasPinnedKey, isMacBook } from "../src/shared/deviceDiscovery";
 import { setupDownloadUrls, setupSourceUrls, pickLanIp, windowsOpenSshPackagePath } from "../src/shared/setupScripts";
 import { isDeviceAdminUsername } from "../src/shared/deviceAccount";
@@ -247,6 +247,23 @@ test("probeBanner reads the full SSH ident line and returns null for closed port
   assert.equal(await probeBanner("127.0.0.1", 1000, port), "SSH-2.0-OpenSSH_for_Windows_9.5");
   server.close();
   assert.equal(await probeBanner("127.0.0.1", 300, port), null);
+});
+
+test("SSH probes select the interface that receives a banner", async () => {
+  const banner = "SSH-2.0-OpenSSH_for_Windows_9.5";
+  const server = net.createServer(socket => {
+    if (socket.remoteAddress === "127.0.0.2") socket.write(`${banner}\r\n`);
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as net.AddressInfo;
+    assert.deepEqual(await probeSshEndpoint("127.0.0.1", 1000, port, ["127.0.0.1", "127.0.0.2"]), {
+      localAddress: "127.0.0.2",
+      banner,
+    });
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });
 
 test("host-key pinning: fingerprint is learned without auth, and a mismatched host never receives the password", async () => {

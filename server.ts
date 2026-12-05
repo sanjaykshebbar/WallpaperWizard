@@ -14,7 +14,7 @@ import { bannerOs, hasPinnedKey } from "./src/shared/deviceDiscovery";
 import { collectLanHosts, parseArpTable, guessHostOs, hasWindowsPingReply } from "./src/shared/networkScan";
 import { isDeviceAdminUsername, DEVICE_ADMIN } from "./src/shared/deviceAccount";
 import { setupDownloadUrls, setupPaths, setupSourceUrls, pickLanIp, windowsOpenSshPath, windowsOpenSshPackagePath } from "./src/shared/setupScripts";
-import { probeBanner, portOpen, fetchHostFingerprint, pushWallpaper, mapLimit } from "./devicePush";
+import { probeSshEndpoint, portOpen, fetchHostFingerprint, pushWallpaper, mapLimit } from "./devicePush";
 import type { Wallpaper, Device, WorkerStatus, NetworkHost } from "./src/types";
 
 const execFileAsync = promisify(execFile);
@@ -460,11 +460,11 @@ async function discover(ranges: string[]): Promise<number> {
   workerStatus.progress = { phase: "ssh", scanned: 0, total: ips.length, found: 0 };
   await mapLimit(ips, 64, async ip => {
     try {
-      const banner = await probeBanner(ip, 2500);
-      if (!banner) return;
-      const key = await fetchHostFingerprint(ip);
+      const endpoint = await probeSshEndpoint(ip, 2500);
+      if (!endpoint) return;
+      const key = await fetchHostFingerprint(ip, endpoint.localAddress);
       if (!key) return;
-      rememberDiscoveredDevice(ip, key, bannerOs(banner));
+      rememberDiscoveredDevice(ip, key, bannerOs(endpoint.banner));
       seen.add(key.id);
       if (workerStatus.progress) workerStatus.progress.found = seen.size;
     } finally {
@@ -679,11 +679,11 @@ async function startServer() {
     setupCheckInTimes.set(ip, now + 15_000);
     setupCheckIns.add(ip);
     try {
-      const banner = await probeBanner(ip, 2500);
-      if (!banner?.split(/\s+/).includes(macSetupMarker) || bannerOs(banner) !== "other") {
+      const endpoint = await probeSshEndpoint(ip, 2500);
+      if (!endpoint?.banner.split(/\s+/).includes(macSetupMarker) || bannerOs(endpoint.banner) !== "other") {
         return res.status(409).json({ error: "The server could not verify MacBook setup over SSH." });
       }
-      const key = await fetchHostFingerprint(ip);
+      const key = await fetchHostFingerprint(ip, endpoint.localAddress);
       if (!key) return res.status(409).json({ error: "The server could not read the client's SSH host key." });
       const device = rememberDiscoveredDevice(ip, key, "macos");
       return res.json({ status: device.status });

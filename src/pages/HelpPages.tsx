@@ -38,6 +38,7 @@ export function ChangeLog() {
             <ul className="space-y-3">
               <li><strong>OpenSSH from WallpaperWizard.</strong> Windows setup can install a matching Microsoft CAB served over the LAN, with an offline-only option. <Link className={link} to="/admin/documentation#windows-openssh">Stage a package</Link></li>
               <li><strong>Windows push reliability.</strong> The server sends the script over SSH input to avoid the Windows command-line length limit.</li>
+              <li><strong>SSH on multi-interface servers.</strong> WallpaperWizard checks which local interface reaches the device before starting SSH authentication.</li>
               <li><strong>Windows setup applies the wallpaper lock.</strong> The command applies the policy immediately when the client has a managed image, or queues it for the first push. <Link className={link} to="/admin/documentation#wallpaper-lock-preview">Verify the lock</Link></li>
               <li><strong>Public Scripts page.</strong> Device users can copy the Windows and MacBook setup commands without a dashboard account. <Link className={link} to="/script">Open Scripts</Link></li>
               <li><strong>Documentation.</strong> The new delivery diagram traces discovery, upload and client responses. The credential guide covers storage, rotation and disposal. <Link className={link} to="/admin/documentation">View documentation</Link></li>
@@ -400,7 +401,7 @@ export function Documentation() {
           <Section id="troubleshoot" title="Troubleshoot discovery and pushes">
             <ul className={list}>
               <li><strong>Device missing from Network inventory.</strong> Confirm it is awake and its IP is in a configured range. The neighbor cache is most useful when the server and device are on the same subnet.</li>
-              <li><strong>Windows PC missing from Discovered devices.</strong> Check TCP 22 from the server. Rerun Windows setup with the server’s IPv4 address to configure the scoped firewall rule.</li>
+              <li><strong>Windows PC missing or SSH times out.</strong> Check TCP 22, OpenSSH Server, and the client’s scoped firewall rule. If Ethernet and Wi-Fi share the client subnet, WallpaperWizard checks both server interfaces for an SSH response before signing in.</li>
               <li><strong>MacBook missing from Discovered devices.</strong> Check Remote Login and TCP 22 from the server. Run the current MacBook setup command if needed.</li>
               <li><strong>Host key changed.</strong> Verify the device and new key with your administrator before approving the newly discovered record.</li>
               <li><strong>Authentication or account check failed.</strong> Verify the saved password, confirm that the local ithelpdesk account has administrator privileges, and check that it can sign in over SSH.</li>

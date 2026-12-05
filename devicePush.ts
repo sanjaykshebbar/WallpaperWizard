@@ -9,13 +9,14 @@
 
 import net from "net";
 import crypto from "crypto";
+import os from "node:os";
 import { Client } from "ssh2";
 import { isMacBook, type ManagedDeviceOs } from "./src/shared/deviceDiscovery";
 import { DEVICE_ADMIN } from "./src/shared/deviceAccount";
+import { ipMatchesEntry } from "./src/shared/ipMatch";
 
 const CONNECT_TIMEOUT_MS = 10_000;
 
-/** Reads the SSH identification banner (e.g. "SSH-2.0-OpenSSH_for_Windows_9.5"), or null if port 22 is closed. */
 /** True if a TCP connection to ip:port completes — used as a lightweight OS hint for non-SSH hosts. */
 export function portOpen(ip: string, port: number, timeoutMs = 1200): Promise<boolean> {
   return new Promise(resolve => {
@@ -27,24 +28,51 @@ export function portOpen(ip: string, port: number, timeoutMs = 1200): Promise<bo
   });
 }
 
-export function probeBanner(ip: string, timeoutMs = 1500, port = 22): Promise<string | null> {
+function sshLocalAddresses(ip: string): string[] {
+  return Object.values(os.networkInterfaces()).flat()
+    .flatMap(info => info && !info.internal && info.family === "IPv4" && info.cidr && ipMatchesEntry(ip, info.cidr)
+      ? [info.address]
+      : []);
+}
+
+/** Select a source by reading the SSH banner before any SSH authentication. */
+export function probeSshEndpoint(
+  ip: string,
+  timeoutMs = 1500,
+  port = 22,
+  localAddresses = sshLocalAddresses(ip),
+): Promise<{ banner: string; localAddress?: string } | null> {
   return new Promise(resolve => {
-    const socket = net.connect({ host: ip, port });
-    let buf = "";
-    const done = (value: string | null) => {
-      socket.destroy();
+    // Keep normal routing unless multiple interfaces cover the client's LAN.
+    const sources = localAddresses.length > 1 ? [...localAddresses, undefined] : [undefined];
+    const sockets: net.Socket[] = [];
+    let remaining = sources.length;
+    const deadline = setTimeout(() => done(null), timeoutMs);
+    function done(value: { banner: string; localAddress?: string } | null) {
+      clearTimeout(deadline);
+      for (const socket of sockets) socket.destroy();
       resolve(value);
-    };
-    socket.setTimeout(timeoutMs, () => done(null));
-    socket.on("error", () => done(null));
-    socket.on("close", () => resolve(null));
-    socket.on("data", chunk => {
-      buf += chunk.toString("latin1");
-      const line = buf.split(/\r?\n/).slice(0, -1).find(l => l.startsWith("SSH-"));
-      if (line) done(line.trim().slice(0, 200));
-      else if (buf.length > 4096) done(null);
-    });
+    }
+    for (const localAddress of sources) {
+      const socket = net.connect({ host: ip, port, localAddress });
+      sockets.push(socket);
+      let buf = "";
+      socket.on("error", () => socket.destroy());
+      socket.once("close", () => {
+        if (--remaining === 0) done(null);
+      });
+      socket.on("data", chunk => {
+        buf += chunk.toString("latin1");
+        const line = buf.split(/\r?\n/).slice(0, -1).find(l => l.startsWith("SSH-"));
+        if (line) done({ banner: line.trim().slice(0, 200), localAddress: socket.localAddress });
+        else if (buf.length > 4096) socket.destroy();
+      });
+    }
   });
+}
+
+export async function probeBanner(ip: string, timeoutMs = 1500, port = 22): Promise<string | null> {
+  return (await probeSshEndpoint(ip, timeoutMs, port))?.banner ?? null;
 }
 
 function fingerprint(key: Buffer): { id: string; sha256: string } {
@@ -53,7 +81,7 @@ function fingerprint(key: Buffer): { id: string; sha256: string } {
 }
 
 /** Completes the SSH key exchange only (no login, no password sent) to learn the host-key fingerprint. */
-export function fetchHostFingerprint(ip: string): Promise<ReturnType<typeof fingerprint> | null> {
+export function fetchHostFingerprint(ip: string, localAddress?: string): Promise<ReturnType<typeof fingerprint> | null> {
   return new Promise(resolve => {
     const client = new Client();
     let fp: ReturnType<typeof fingerprint> | null = null;
@@ -66,6 +94,7 @@ export function fetchHostFingerprint(ip: string): Promise<ReturnType<typeof fing
     client.connect({
       host: ip,
       port: 22,
+      localAddress,
       username: "wallpaperwizard-probe",
       readyTimeout: CONNECT_TIMEOUT_MS,
       hostVerifier: (key: Buffer) => {
@@ -80,18 +109,30 @@ export function fetchHostFingerprint(ip: string): Promise<ReturnType<typeof fing
  * Opens an authenticated session, refusing any host whose key does not match
  * the pinned fingerprint, so the password is never sent to an impostor.
  */
-function connect(ip: string, expectedFp: string, username: string, password: string): Promise<Client> {
+function connect(ip: string, expectedFp: string, username: string, password: string, localAddress?: string): Promise<Client> {
   return new Promise((resolve, reject) => {
     const client = new Client();
     let keyMismatch = false;
+    let stage = "connecting to TCP port 22";
+    client.on("connect", () => { stage = "negotiating the SSH handshake"; });
+    client.on("handshake", () => { stage = "waiting for SSH authentication"; });
     client.on("ready", () => resolve(client));
-    client.on("error", err =>
-      reject(keyMismatch ? new Error("Host key changed since discovery; remove the device and rescan to trust it again.") : err)
-    );
+    client.on("error", err => {
+      if (keyMismatch) {
+        reject(new Error("Host key changed since discovery; remove the device and rescan to trust it again."));
+      } else if ("level" in err && err.level === "client-timeout") {
+        const source = localAddress ? ` from ${localAddress}` : "";
+        reject(new Error(`SSH timed out while ${stage} on ${ip}${source}.`));
+      } else {
+        reject(err);
+      }
+    });
+    client.on("close", () => reject(new Error(`SSH connection to ${ip} closed while ${stage}.`)));
     client.on("keyboard-interactive", (_name, _instr, _lang, prompts, reply) => reply(prompts.map(() => password)));
     client.connect({
       host: ip,
       port: 22,
+      localAddress,
       username,
       password,
       tryKeyboard: true, // macOS sshd often offers keyboard-interactive instead of password
@@ -365,7 +406,14 @@ export async function pushWallpaper(
 ): Promise<PushResult> {
   if (!/^[a-zA-Z0-9._-]+$/.test(image.name)) throw new Error("Unsafe wallpaper file name.");
   const imageHash = crypto.createHash("sha256").update(image.data).digest("hex");
-  const client = await connect(ip, expectedFp, DEVICE_ADMIN, password);
+  const addresses = sshLocalAddresses(ip);
+  let localAddress: string | undefined;
+  if (addresses.length > 1) {
+    const endpoint = await probeSshEndpoint(ip, 2500, 22, addresses);
+    if (!endpoint) throw new Error(`No SSH response from ${ip}:22 via ${addresses.join(" or ")}. Check OpenSSH and the client's firewall rule.`);
+    localAddress = endpoint.localAddress;
+  }
+  const client = await connect(ip, expectedFp, DEVICE_ADMIN, password, localAddress);
   try {
     const hostname = (await exec(client, "hostname")).stdout.split(/\r?\n/)[0] || null;
     // `uname` exists on macOS; on Windows it fails in both cmd and PowerShell
