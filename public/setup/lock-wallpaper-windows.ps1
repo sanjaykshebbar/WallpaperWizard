@@ -83,6 +83,11 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     throw 'Open Windows PowerShell with Run as administrator, then run this again.'
 }
 
+if ($Unlock) {
+    $queuedPolicy = Join-Path $env:ProgramFiles 'WallpaperWizard\pending-wallpaper-lock.ps1'
+    if (Test-Path -LiteralPath $queuedPolicy -PathType Leaf) { Remove-Item -LiteralPath $queuedPolicy -Force }
+}
+
 $ithelpdesk = Get-LocalUser -Name 'ithelpdesk' -ErrorAction SilentlyContinue
 $exemptSid = if ($ithelpdesk) { $ithelpdesk.SID.Value }
 $profiles = @(Get-CimInstance Win32_UserProfile | Where-Object {
@@ -115,3 +120,4 @@ foreach ($profile in $targets) {
 if ($failures) { throw "Wallpaper policy failed for $failures profile(s). Fix the warnings and rerun the script." }
 $status = if ($Unlock) { 'removed' } else { 'enabled' }
 Write-Host "WallpaperWizard wallpaper lock $status. Sign out and back in to load the updated policy." -ForegroundColor Green
+if (-not $Unlock) { Write-Host 'Test Personalization as a standard user. The local ithelpdesk profile is exempt.' }
